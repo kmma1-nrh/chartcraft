@@ -10,7 +10,9 @@
 
 ## How it works
 - A private claude.ai page. It can't run as a plain website, because only Claude can reach the agents.
-- Pages may not list sessions or message them. So the chat that made the page writes the list to its private database when the owner taps Refresh (other sessions need approval for every save), and tasks travel as one-time scheduled tasks aimed at a session.
+- Pages may not list sessions or put work into an existing one. So the owner's tap on Send or Refresh posts a comment to the chat that made the page (the control chat), which passes the task on as a one-time scheduled task or writes the new list to the page's private database.
+- The comment carries the owner's own words. The saved copy is marked as sent, so a task never goes out twice.
+- If the comment is refused, the task stays saved, with Try again and a link to the control chat.
 - The database can be read and written by the owner only.
 - The code holds no agent names, ids or other personal data.
 

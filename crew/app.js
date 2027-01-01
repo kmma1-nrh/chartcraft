@@ -16,7 +16,7 @@
   const keep = () => { if (db && trouble) db.doc('live/trouble').set(trouble).catch(() => {}); };
   function problem(tool, e) {
     trouble = { at: new Date().toISOString(), tool, code: String(e?.code || 'unknown'), message: String(e?.message || '').slice(0, 300), ready: !!mcp, tools: can || [], auth }; keep();
-    if (e?.code !== 'tool_error' && e?.code !== 'blocked_by_policy') { $('#link p').textContent = `The app isn’t connected to your agents, so it can’t send or refresh. ${why(e)}`; $('#link').hidden = false; }
+    if (tool !== 'comment' && e?.code !== 'tool_error' && e?.code !== 'blocked_by_policy') { $('#link p').textContent = `The app isn’t connected to your agents, so it can’t send or refresh. ${why(e)}`; $('#link').hidden = false; }
   }
   const call = async (tool, input) => {
     try { if (!mcp) throw { code: 'server_not_connected' }; const r = M.unwrap(await mcp.callTool(CCR, tool, input, { cache: false })); $('#link').hidden = true; return r; } catch (e) { problem(tool, e); throw e; }
@@ -36,21 +36,34 @@
     const waiting = asked && (!live?.at || Date.parse(live.at) < asked);
     $('#fresh').textContent = !live ? (slow ? 'Your agents can’t be reached right now.' : 'Loading your agents') : waiting ? 'Checking your agents. This takes a minute or two.' : `${G.working.length} working, ${G.needs.length} need${G.needs.length === 1 ? 's' : ''} you. Updated ${M.ago(live.at, Date.now())}.`;
     $('#ok').hidden = !waiting || !/^[\w-]+$/.test(setup?.keeper || ''); if (!$('#ok').hidden) $('#ok a').href = link(setup.keeper);
-    $('#b-fresh').disabled = !!waiting || !setup?.refresh || !able('fire_trigger');
+    $('#b-fresh').disabled = !!waiting || !db;
     $$('[data-id]', $('#main')).forEach(b => { b.onclick = () => show(b.dataset.id); }); if (keep) $(`#main [data-id="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
     $$('[data-job] button').forEach(b => { b.onclick = () => control(b); });
   }
-  // Claude doesn't let a page put work into a chat that already exists. So the page saves the task, and the owner tells the control chat to send it.
-  let ask = false;
-  const ready = id => tasks.filter(t => t.status === 'TOSEND' && (!id || t.agent === id)), chat = () => /^[\w-]+$/.test(setup?.keeper || '') ? link(setup.keeper) : 'https://claude.ai/code';
+  // Claude doesn't let a page put work into a chat that already exists. So the page saves the task, and the owner's tap sends it as a comment to the control chat, which passes it on.
+  let ask = false, com = null, thread = '';
+  async function post(text) {
+    try {
+      if (!com) throw { code: 'off' }; if (new TextEncoder().encode(text).length > 4000) throw { code: 'too_long' };
+      const can = await com.canSendToClaude(); if (can !== 'available') throw { code: can };
+      const r = await com.sendToClaude(thread ? { threadId: thread, text } : { anchor: await com.anchorFor($('h1')), text }); thread = r.threadId;
+    } catch (e) { thread = ''; problem('comment', e); throw e; }
+  }
+  const late = t => t.status === 'ASKED' && Date.now() - Date.parse(t.asked) > 3e5, ready = id => tasks.filter(t => (t.status === 'TOSEND' || late(t)) && (!id || t.agent === id)), chat = () => /^[\w-]+$/.test(setup?.keeper || '') ? link(setup.keeper) : 'https://claude.ai/code';
   const next = (what, words) => `<p>${what} Open your control chat and say <b>${words}</b>.</p><a class="btn" target="_blank" rel="noopener" href="${chat()}">Open control chat</a>`;
   function waiting() {
-    const n = ready().length, el = $('#out'); el.hidden = !n && !ask;
-    if (!el.hidden) el.innerHTML = n ? next(`${n} task${n === 1 ? ' is' : 's are'} saved and not sent yet.`, 'Send my tasks') : next('To update this list, the control chat has to check your agents.', 'Refresh my agents');
-    const box = $('#f-next'), m = open && box ? ready(open).length : 0; if (box) { box.hidden = !m; if (m) box.innerHTML = next('Saved, not sent yet.', 'Send my tasks'); }
+    const l = ready(), n = l.length, el = $('#out'), slow = l.some(late); el.hidden = !n && !ask;
+    if (!el.hidden) el.innerHTML = n ? next(`${n} task${n === 1 ? ' hasn’t' : 's haven’t'} gone out yet.${slow ? ' The control chat may need your OK.' : ''}`, 'Send my tasks') : next('The app couldn’t ask for a new list.', 'Refresh my agents');
+    const box = $('#f-next'), m = open && box ? ready(open).length : 0; if (box) { box.hidden = !m; if (m) box.innerHTML = next('Saved, but not sent yet.', 'Send my tasks'); }
+  }
+  async function send(t) { // t is a saved task; the comment carries the owner's own words
+    const a = find(t.agent), when = t.cron ? `on this repeat: ${M.words(t.cron)} (${tz})` : 'now';
+    await post(`Send this task to my agent "${a?.name || t.agent}" ${when}${t.prompt === t.text ? '' : ', with its subagents'}:\n\n${t.text.replace(/\r/g, '')}`);
+    await db.doc(`tasks/${t.id}`).update({ status: 'ASKED', asked: new Date().toISOString() }).catch(() => {});
   }
   async function refresh() {
-    asked = Date.now(); draw(); try { await call('fire_trigger', { trigger_id: setup.refresh }); setTimeout(() => { if (asked && Date.parse(live?.at) < asked) { asked = 0; draw(); toast('The list hasn’t updated yet. It will change by itself if the answer arrives.'); } }, 3e5); } catch (e) { asked = 0; if (e?.code === 'blocked_by_policy') { ask = true; waiting(); } else toast(why(e)); draw(); }
+    asked = Date.now(); ask = false; waiting(); draw();
+    try { await post('Refresh my agents.'); setTimeout(() => { if (asked && !(Date.parse(live?.at) >= asked)) { asked = 0; draw(); toast('The list hasn’t updated yet. It will change by itself if the answer arrives.'); } }, 3e5); } catch { asked = 0; ask = true; waiting(); draw(); }
   }
   async function control(b) {
     const id = b.parentElement.dataset.job, j = jobs.find(x => x.id === id), what = b.dataset.do; if (!j) return;
@@ -66,7 +79,7 @@
   }
 
   // ---- the task form, shared by existing and new agents
-  const form = (key, isNew) => `<form id="f">${isNew ? `<label>Name<input id="f-name" maxlength="80" autocomplete="off" placeholder="Morning news"></label>` : ''}<label>${isNew ? 'What should it do?' : 'What do you need it to do?'}<textarea id="f-text" maxlength="20000">${esc(store.get(key))}</textarea></label>${isNew ? `<label>Where it runs<select id="f-env"><option value="">In the cloud</option>${envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="two"><label>When<select id="f-when"><option value="now">Now, once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option></select></label><label id="f-tl" hidden>Time<input type="time" id="f-time" value="08:40"></label></div>${isNew ? '' : '<label class="tick" id="f-uses" hidden><input type="checkbox" id="f-use" checked><span></span></label>'}<p class="err" role="alert"></p>${isNew ? '' : '<div class="next" id="f-next" role="status" hidden></div>'}<div class="btns"><button class="main" id="f-go">${isNew ? 'Start agent' : 'Save task'}</button></div></form>`;
+  const form = (key, isNew) => `<form id="f">${isNew ? `<label>Name<input id="f-name" maxlength="80" autocomplete="off" placeholder="Morning news"></label>` : ''}<label>${isNew ? 'What should it do?' : 'What do you need it to do?'}<textarea id="f-text" maxlength="20000">${esc(store.get(key))}</textarea></label>${isNew ? `<label>Where it runs<select id="f-env"><option value="">In the cloud</option>${envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="two"><label>When<select id="f-when"><option value="now">Now, once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option></select></label><label id="f-tl" hidden>Time<input type="time" id="f-time" value="08:40"></label></div>${isNew ? '' : '<label class="tick" id="f-uses" hidden><input type="checkbox" id="f-use" checked><span></span></label>'}<p class="err" role="alert"></p>${isNew ? '' : '<div class="next" id="f-next" role="status" hidden></div>'}<div class="btns"><button class="main" id="f-go">${isNew ? 'Start agent' : 'Send task'}</button></div></form>`;
   function wire(box, key, agent, done) {
     const q = s => $(s, box), err = q('.err'); q('#f-text').oninput = e => { store.set(key, e.target.value); err.textContent = ''; }; q('#f-when').onchange = e => { q('#f-tl').hidden = e.target.value === 'now'; };
     if (!agent && !able('create_trigger')) q('#f-go').textContent = 'Copy task and open Claude';
@@ -75,8 +88,10 @@
       try { o = M.order({ agent, name: q('#f-name')?.value, text, env: q('#f-env')?.value, when, time: q('#f-time').value, tz, helpers: agent && q('#f-use').checked ? crew(agent.id) : [] }, Date.now()); } catch (x) { err.textContent = x.message; return; }
       const copy = async () => { const go = `<a class="btn" target="_blank" rel="noopener" href="${agent ? link(agent.id) : 'https://claude.ai/code'}">Open ${agent ? 'agent' : 'Claude'}</a>`; try { await navigator.clipboard.writeText(o.prompt); err.innerHTML = `Copied. Open it and paste the task there. ${go}`; } catch { err.innerHTML = `Copying was blocked. Select the text, copy it, then paste it there. ${go}`; } };
       if (agent) {
-        const b = q('#f-go'); b.disabled = true;
-        try { if (!db) throw 0; await db.collection('tasks').add({ agent: agent.id, text: text.trim().slice(0, 2000), at: new Date().toISOString(), trigger: '', when, status: 'TOSEND', name: o.name, prompt: o.prompt, cron: o.cron_expression || '' }); store.set(key, ''); done(); $('#f-next')?.scrollIntoView({ block: 'center' }); } catch { b.disabled = false; err.innerHTML = 'The task couldn’t be saved. <button type="button" class="copy">Copy task and open agent instead</button>'; $('.copy', err).onclick = copy; }
+        const b = q('#f-go'), t = { agent: agent.id, text: text.trim(), at: new Date().toISOString(), trigger: '', when, status: 'TOSEND', name: o.name, prompt: o.prompt, cron: o.cron_expression || '' }; b.disabled = true; b.textContent = 'Sending';
+        try { if (!db) throw 0; t.id = (await db.collection('tasks').add(t)).id; store.set(key, ''); } catch { b.disabled = false; b.textContent = 'Send task'; err.innerHTML = 'The task couldn’t be saved. <button type="button" class="copy">Copy task and open agent instead</button>'; $('.copy', err).onclick = copy; return; }
+        let ok = true; try { await send(t); } catch { ok = false; }
+        if (open === agent.id) done(); if (ok) toast('Sent to your control chat. It passes the task on in a minute or two.'); else $('#f-next')?.scrollIntoView({ block: 'center' });
         return;
       }
       if (!able('create_trigger')) { await copy(); return; }
@@ -90,8 +105,8 @@
 
   // ---- one agent
   const P = $('#sheet'), find = id => Object.values(G).flat().find(a => a.id === id);
-  const state = t => t.status === 'TOSEND' ? 'Saved, not sent yet' : t.when && t.when !== 'now' ? 'Repeats' : t.status === 'SUCCEEDED' ? 'Delivered' : t.status === 'FAILED' ? 'Couldn’t be delivered' : t.status === 'PENDING' ? 'Waiting. It starts when this agent is open on your laptop' : 'Sent';
-  function sent() { waiting(); const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open && t.status !== 'CANCELLED').sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job"><div>${esc(t.text)}<small>${state(t)}, ${M.ago(t.at, Date.now())}</small></div>${t.status === 'TOSEND' ? `<div class="acts"><button type="button" data-cancel="${esc(t.id)}">Cancel</button></div>` : ''}</div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; $$('[data-cancel]', el).forEach(b => { b.onclick = () => db.doc(`tasks/${b.dataset.cancel}`).update({ status: 'CANCELLED' }).catch(() => toast('That couldn’t be cancelled.')); }); }
+  const state = t => t.status === 'TOSEND' ? 'Saved, not sent yet' : t.status === 'ASKED' ? 'On its way' : t.when && t.when !== 'now' ? 'Repeats' : t.status === 'SUCCEEDED' ? 'Delivered' : t.status === 'FAILED' ? 'Couldn’t be delivered' : t.status === 'PENDING' ? 'Waiting. It starts when this agent is open on your laptop' : 'Sent';
+  function sent() { waiting(); const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open && t.status !== 'CANCELLED').sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job"><div>${esc(t.text.slice(0, 2000))}<small>${state(t)}, ${M.ago(t.at, Date.now())}</small></div>${t.status === 'TOSEND' ? `<div class="acts">${com ? `<button type="button" data-again="${esc(t.id)}">Try again</button>` : ''}<button type="button" data-cancel="${esc(t.id)}">Cancel</button></div>` : ''}</div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; $$('[data-cancel]', el).forEach(b => { b.onclick = () => db.doc(`tasks/${b.dataset.cancel}`).update({ status: 'CANCELLED' }).catch(() => toast('That couldn’t be cancelled.')); }); $$('[data-again]', el).forEach(b => { b.onclick = async () => { b.disabled = true; try { await send(tasks.find(t => t.id === b.dataset.again)); } catch { b.disabled = false; toast('It still couldn’t be sent. Use the control chat instead.'); } }; }); }
   // ---- its subagents
   const READY = [['Researcher', 'Finds the facts the task needs and says where each one came from.'], ['Builder', 'Does the main work and keeps to what was asked.'], ['Checker', 'Tests the result, looks for mistakes and reports anything that is wrong.']];
   let edit = -1;
@@ -145,9 +160,10 @@
       db.collection('teams').onSnapshot(s => { teams = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); roster(); }, lost);
       db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); sent(); }, lost);
     });
+    claude.use('comments').then(c => { com = c; sent(); });
     mcp = await claude.use('mcp');
     if (mcp) { await tools(); if (can && !can.includes('create_trigger')) problem('create_trigger', { code: 'blocked_by_policy' }); readJobs(); } else problem('connect', { code: 'server_not_connected' });
     draw();
   })();
-  setInterval(() => { if (!document.hidden) draw(); }, 6e4);
+  setInterval(() => { if (!document.hidden) { draw(); sent(); } }, 6e4);
 }
