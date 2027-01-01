@@ -2,7 +2,7 @@
   const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
   const esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), bg = id => FACES.find(f => f.id === id).bg;
   const CCR = 'Claude Code Remote', tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', link = id => `https://claude.ai/code/${id}`;
-  let db, mcp, can = null, live, setup, looks = {}, tasks = [], jobs = [], envs = [], G = M.group([], {}, 0), open = null, slow = false, asked = 0;
+  let db, mcp, can = null, live, setup, looks = {}, teams = {}, tasks = [], jobs = [], envs = [], G = M.group([], {}, 0), open = null, slow = false, asked = 0;
 
   const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
   let tt; const tip = $('#toast'); function toast(t) { clearTimeout(tt); tip.textContent = t; tip.hidePopover?.(); tip.showPopover?.(); tt = setTimeout(() => tip.hidePopover?.(), 6000); }
@@ -17,7 +17,8 @@
   // ---- main screen
   const where = a => a.where === 'laptop' ? 'On your laptop' : 'In the cloud';
   const line = a => a.group === 'working' ? 'Working now' : a.needs || (a.state === 'REVIEW_READY' ? 'Finished. Ready for you to check.' : a.state === 'FAILED' ? 'Stopped because of a problem.' : a.did) || (a.group === 'needs' ? 'Waiting for your answer.' : 'Waiting for a task.');
-  const card = a => `<button type="button" class="agent ${a.group}" data-id="${esc(a.id)}"><span class="pic" style="--k:${bg(a.face)}">${face(a.face)}</span><span class="txt"><b>${esc(a.name)}</b><p>${esc(line(a))}</p><small>${where(a)}, ${M.ago(a.updated, Date.now())}</small></span></button>`;
+  const crew = id => M.team(teams[id]?.helpers), count = n => `${n} subagent${n === 1 ? '' : 's'}`;
+  const card = a => `<button type="button" class="agent ${a.group}" data-id="${esc(a.id)}"><span class="pic" style="--k:${bg(a.face)}">${face(a.face)}</span><span class="txt"><b>${esc(a.name)}</b><p>${esc(line(a))}</p><small>${where(a)}, ${M.ago(a.updated, Date.now())}${crew(a.id).length ? `. ${count(crew(a.id).length)}` : ''}</small></span></button>`;
   const jobRow = j => `<div class="job"><div><b>${esc(j.name || 'Repeating job')}</b><small>${esc(M.words(j.cron_expression))}${j.enabled === false ? '. Paused.' : ''}${j.last_run?.status === 'FAILED' ? '. The last run failed.' : ''}</small></div><div class="acts" data-job="${esc(j.id)}"><button type="button" data-do="run">Run now</button><button type="button" data-do="pause">${j.enabled === false ? 'Resume' : 'Pause'}</button><button type="button" data-do="drop">Delete</button></div></div>`;
   function draw() {
     G = M.group(live?.list, looks, Date.now()); const all = [...G.needs, ...G.working, ...G.free, ...G.old], n = all.length, keep = document.activeElement?.dataset?.id, opened = new Set($$('main details[open]').map(d => d.id));
@@ -47,18 +48,18 @@
   }
 
   // ---- the task form, shared by existing and new agents
-  const form = (key, isNew) => `<form id="f">${isNew ? `<label>Name<input id="f-name" maxlength="80" autocomplete="off" placeholder="Morning news"></label>` : ''}<label>${isNew ? 'What should it do?' : 'What do you need it to do?'}<textarea id="f-text" maxlength="20000">${esc(store.get(key))}</textarea></label>${isNew ? `<label>Where it runs<select id="f-env"><option value="">In the cloud</option>${envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="two"><label>When<select id="f-when"><option value="now">Now, once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option></select></label><label id="f-tl" hidden>Time<input type="time" id="f-time" value="08:40"></label></div><p class="err" role="alert"></p><div class="btns"><button class="main" id="f-go">${isNew ? 'Start agent' : 'Send task'}</button></div></form>`;
+  const form = (key, isNew) => `<form id="f">${isNew ? `<label>Name<input id="f-name" maxlength="80" autocomplete="off" placeholder="Morning news"></label>` : ''}<label>${isNew ? 'What should it do?' : 'What do you need it to do?'}<textarea id="f-text" maxlength="20000">${esc(store.get(key))}</textarea></label>${isNew ? `<label>Where it runs<select id="f-env"><option value="">In the cloud</option>${envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="two"><label>When<select id="f-when"><option value="now">Now, once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option></select></label><label id="f-tl" hidden>Time<input type="time" id="f-time" value="08:40"></label></div>${isNew ? '' : '<label class="tick" id="f-uses" hidden><input type="checkbox" id="f-use" checked><span></span></label>'}<p class="err" role="alert"></p><div class="btns"><button class="main" id="f-go">${isNew ? 'Start agent' : 'Send task'}</button></div></form>`;
   function wire(box, key, agent, done) {
     const q = s => $(s, box), err = q('.err'); q('#f-text').oninput = e => { store.set(key, e.target.value); err.textContent = ''; }; q('#f-when').onchange = e => { q('#f-tl').hidden = e.target.value === 'now'; };
     if (!able('create_trigger')) { q('#f-go').textContent = agent ? 'Copy task and open agent' : 'Copy task and open Claude'; }
     q('#f').onsubmit = async e => {
       e.preventDefault(); let o; const text = q('#f-text').value, when = q('#f-when').value;
-      try { o = M.order({ agent, name: q('#f-name')?.value, text, env: q('#f-env')?.value, when, time: q('#f-time').value, tz }, Date.now()); } catch (x) { err.textContent = x.message; return; }
+      try { o = M.order({ agent, name: q('#f-name')?.value, text, env: q('#f-env')?.value, when, time: q('#f-time').value, tz, helpers: agent && q('#f-use').checked ? crew(agent.id) : [] }, Date.now()); } catch (x) { err.textContent = x.message; return; }
       if (!able('create_trigger')) { try { await navigator.clipboard.writeText(o.prompt); err.innerHTML = `Copied. <a class="btn" target="_blank" rel="noopener" href="${agent ? link(agent.id) : 'https://claude.ai/code'}">Open Claude</a>`; } catch { err.textContent = 'Copying was blocked. Select the text and copy it yourself.'; } return; }
       const b = q('#f-go'); b.disabled = true; b.textContent = 'Sending';
       try {
         const r = await call('create_trigger', o), id = r.trigger?.id || r.id || ''; store.set(key, '');
-        if (db && agent) await db.collection('tasks').add({ agent: agent.id, text: o.prompt.slice(0, 2000), at: new Date().toISOString(), trigger: id, when }).catch(() => {});
+        if (db && agent) await db.collection('tasks').add({ agent: agent.id, text: text.trim().slice(0, 2000), at: new Date().toISOString(), trigger: id, when }).catch(() => {});
         toast(when === 'now' ? 'Sent. It starts within about two minutes.' : `Set. ${M.words(o.cron_expression)}.`); done(); readJobs(); if (when === 'now') setTimeout(readJobs, 15e4);
       } catch (x) { err.textContent = why(x); b.disabled = false; b.textContent = agent ? 'Send task' : 'Start agent'; }
     };
@@ -68,11 +69,31 @@
   const P = $('#sheet'), find = id => Object.values(G).flat().find(a => a.id === id);
   const state = t => t.when && t.when !== 'now' ? 'Repeats' : t.status === 'SUCCEEDED' ? 'Delivered' : t.status === 'FAILED' ? 'Couldn’t be delivered' : 'Sent';
   function sent() { const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job"><div>${esc(t.text)}<small>${state(t)}, ${M.ago(t.at, Date.now())}</small></div></div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; }
+  // ---- its subagents
+  const READY = [['Researcher', 'Finds the facts the task needs and says where each one came from.'], ['Builder', 'Does the main work and keeps to what was asked.'], ['Checker', 'Tests the result, looks for mistakes and reports anything that is wrong.']];
+  let edit = -1;
+  async function saveTeam(id, helpers) {
+    const before = teams[id]; teams = { ...teams, [id]: { helpers } }; roster(); draw();
+    try { await db.doc(`teams/${id}`).set({ helpers }); return true; } catch { teams = { ...teams, [id]: before }; roster(); draw(); toast('That change couldn’t be saved.'); return false; }
+  }
+  function roster() { // redraws the list only, so nothing being typed is lost
+    const el = $('#team'); if (!el || !open) return; const id = open, l = crew(id);
+    el.innerHTML = l.map((h, i) => `<div class="job"><div><b>${esc(h.name)}</b><small>${esc(h.job)}</small></div><div class="acts"><button type="button" data-edit="${i}" aria-label="Edit ${esc(h.name)}">Edit</button><button type="button" data-out="${i}" aria-label="Remove ${esc(h.name)}">Remove</button></div></div>`).join('');
+    const left = READY.filter(([n]) => !l.some(h => h.name.toLowerCase() === n.toLowerCase()));
+    $('#t-ready').innerHTML = left.map(([n]) => `<button type="button" data-ready="${n}">Add ${n}</button>`).join('');
+    $('#f-uses').hidden = !l.length; $('#f-uses span').textContent = `Use its ${count(l.length)}: ${l.map(h => h.name).join(', ')}`;
+    $$('[data-edit]', el).forEach(b => { b.onclick = () => { edit = +b.dataset.edit; $('#t-name').value = l[edit].name; $('#t-job').value = l[edit].job; $('#t-go').textContent = 'Save changes'; $('#t-form .err').textContent = ''; $('#t-name').focus(); }; });
+    $$('[data-out]', el).forEach(b => { b.onclick = () => { blank(); saveTeam(id, l.filter((_, i) => i !== +b.dataset.out)); }; });
+    $$('[data-ready]', P).forEach(b => { b.onclick = () => { const r = READY.find(x => x[0] === b.dataset.ready); try { saveTeam(id, M.join(l, { name: r[0], job: r[1] })); } catch (e) { $('#t-form .err').textContent = e.message; } }; });
+    $$('#team button, #t-form button', P).forEach(b => { b.disabled = !db; });
+  }
+  function blank() { edit = -1; $('#t-form').reset(); $('#t-go').textContent = 'Add subagent'; $('#t-form .err').textContent = ''; }
   const look = async p => { const id = open, v = { ...looks[id], ...p }; looks = { ...looks, [id]: v }; draw(); try { await db.doc(`looks/${id}`).set(v); } catch { toast('That change couldn’t be saved.'); } };
   function show(id) {
     const a = find(id); if (!a) return; open = id;
-    P.innerHTML = `<div class="top" style="--k:${bg(a.face)}"><div class="pic">${face(a.face)}</div><div><h2 id="s-name">${esc(a.name)}</h2><span>${where(a)}, ${M.ago(a.updated, Date.now())}</span></div><button type="button" class="x">Close</button></div><div class="in"><div class="say ${a.group === 'needs' ? '' : 'calm'}"><b>${a.group === 'needs' ? 'It needs you' : a.group === 'working' ? 'Working now' : 'Last thing it did'}</b>${a.group === 'working' ? 'A new task waits until it finishes what it’s doing.' : esc(a.needs || a.did || line(a))}</div><h3>Give it a task</h3>${a.where === 'laptop' ? '<p class="lead">Your laptop has to be on, with Claude running.</p>' : ''}${form(`task-${id}`)}<section><h3>Tasks you’ve sent</h3><div id="sent"></div></section><section><h3>See everything or stop it</h3><p class="lead">Read the full conversation, approve a step or stop the agent in Claude.</p><div class="btns" style="margin-top:12px"><a class="btn" target="_blank" rel="noopener" href="${link(a.id)}">Open in Claude</a></div></section><section><h3>Name and face</h3><p class="lead">Only changes how it looks here.</p><label>Name<input id="l-name" maxlength="80" autocomplete="off" value="${esc(a.name)}"></label><div class="faces">${FACES.map(f => `<button type="button" data-face="${f.id}" style="--k:${f.bg}" aria-label="${f.name}" aria-pressed="${f.id === a.face}">${face(f.id)}</button>`).join('')}</div><div class="btns"><button type="button" id="l-hide">${a.group === 'hidden' ? 'Show on main screen' : 'Hide from main screen'}</button></div></section></div>`;
-    $('.x', P).onclick = () => P.close(); wire(P, `task-${id}`, a, () => show(id)); sent();
+    P.innerHTML = `<div class="top" style="--k:${bg(a.face)}"><div class="pic">${face(a.face)}</div><div><h2 id="s-name">${esc(a.name)}</h2><span>${where(a)}, ${M.ago(a.updated, Date.now())}</span></div><button type="button" class="x">Close</button></div><div class="in"><div class="say ${a.group === 'needs' ? '' : 'calm'}"><b>${a.group === 'needs' ? 'It needs you' : a.group === 'working' ? 'Working now' : 'Last thing it did'}</b>${a.group === 'working' ? 'A new task waits until it finishes what it’s doing.' : esc(a.needs || a.did || line(a))}</div><h3>Give it a task</h3>${a.where === 'laptop' ? '<p class="lead">Your laptop has to be on, with Claude running.</p>' : ''}${form(`task-${id}`)}<section><h3>Its subagents</h3><p class="lead">Helpers this agent can hand parts of a task to. They start when you send a task, and finish with it.</p><div id="team"></div><form id="t-form"><div class="btns" id="t-ready"></div><label>Name<input id="t-name" maxlength="40" autocomplete="off" placeholder="Map designer"></label><label>Its job<textarea id="t-job" maxlength="300" placeholder="Plans the map and lists what to build"></textarea></label><p class="err" role="alert"></p><div class="btns"><button id="t-go">Add subagent</button></div></form></section><section><h3>Tasks you’ve sent</h3><div id="sent"></div></section><section><h3>See everything or stop it</h3><p class="lead">Read the full conversation, approve a step or stop the agent in Claude.</p><div class="btns" style="margin-top:12px"><a class="btn" target="_blank" rel="noopener" href="${link(a.id)}">Open in Claude</a></div></section><section><h3>Name and face</h3><p class="lead">Only changes how it looks here.</p><label>Name<input id="l-name" maxlength="80" autocomplete="off" value="${esc(a.name)}"></label><div class="faces">${FACES.map(f => `<button type="button" data-face="${f.id}" style="--k:${f.bg}" aria-label="${f.name}" aria-pressed="${f.id === a.face}">${face(f.id)}</button>`).join('')}</div><div class="btns"><button type="button" id="l-hide">${a.group === 'hidden' ? 'Show on main screen' : 'Hide from main screen'}</button></div></section></div>`;
+    $('.x', P).onclick = () => P.close(); wire(P, `task-${id}`, a, () => show(id)); sent(); edit = -1; roster();
+    $('#t-form').onsubmit = async e => { e.preventDefault(); const h = { name: $('#t-name').value, job: $('#t-job').value }; let l; try { l = M.join(crew(id), h, edit); } catch (x) { $('#t-form .err').textContent = x.message; return; } if (await saveTeam(id, l) && open === id) blank(); };
     $('#l-name').onchange = e => { const v = e.target.value.trim(); look({ name: v === a.title ? '' : v }); $('#s-name').textContent = v || a.title; };
     $$('[data-face]', P).forEach(b => { b.onclick = () => { look({ face: b.dataset.face }); $$('[data-face]', P).forEach(x => x.setAttribute('aria-pressed', x === b)); $('.top .pic', P).innerHTML = face(b.dataset.face); $('.top', P).style.setProperty('--k', bg(b.dataset.face)); }; });
     $('#l-hide').onclick = () => { look({ hidden: a.group !== 'hidden' }); P.close(); toast(a.group === 'hidden' ? 'Shown again.' : 'Hidden. Find it at the bottom of the page.'); }; for (const k of ['#l-name', '#l-hide']) $(k).disabled = !db; if (!P.open) P.showModal(); else P.scrollTop = 0;
@@ -96,6 +117,7 @@
       db.doc('live/agents').onSnapshot(s => { if (s.exists) { clearTimeout(late); live = s.data(); if (asked && Date.parse(live.at) >= asked) asked = 0; } else if (!s.metadata?.fromCache) { clearTimeout(late); live = { list: [], at: new Date().toISOString() }; } draw(); }, lost);
       db.doc('live/setup').onSnapshot(s => { setup = s.data(); jobs = jobs.filter(j => j.id !== setup?.refresh); draw(); }, lost);
       db.collection('looks').onSnapshot(s => { looks = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); }, lost);
+      db.collection('teams').onSnapshot(s => { teams = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); roster(); }, lost);
       db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); sent(); }, lost);
     });
     mcp = await claude.use('mcp');

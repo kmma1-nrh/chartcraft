@@ -26,3 +26,14 @@ test('schedules read as plain words', () => { assert.equal(M.words('CRON_TZ=Amer
 test('times read as plain words', () => assert.deepEqual([0.001, 0.5, 3, 30, 24 * 40].map(h => M.ago(at(h), now)), ['just now', '30 min ago', '3 h ago', 'yesterday', '40 days ago']));
 test('answers from Claude are read whichever way they are wrapped', () => { assert.equal(M.unwrap({ payload: { trigger: { id: 't' } } }).trigger.id, 't'); assert.equal(M.unwrap({ content: [{ type: 'text', text: '{"data":[]}' }] }).data.length, 0); assert.equal(M.unwrap({ payload: '{"a":1}' }).a, 1); assert.deepEqual(M.unwrap({ content: [{ type: 'text', text: 'done' }] }), {}); });
 test('there are 12 characters, each its own drawing', () => { assert.equal(FACES.length, 12); assert.equal(new Set(FACES.map(f => face(f.id, true).replace(/\bg\d+/g, ''))).size, 12); });
+
+test('a task carries the subagents the agent should use', () => {
+  const o = M.order({ agent: { id: 's', name: 'Jet' }, text: 'Build it', when: 'now', helpers: [{ name: 'Checker', job: 'Tests\nit' }, { name: '', job: 'x' }] }, now);
+  assert.equal(o.name, 'Jet: Build it'); assert.match(o.prompt, /^Build it\n\nUse subagents/); assert.ok(o.prompt.endsWith('\n- Checker: Tests it'));
+  assert.equal(M.order({ agent: { id: 's', name: 'Jet' }, text: 'Build it', when: 'now', helpers: [] }, now).prompt, 'Build it'); assert.throws(() => M.order({ agent: { id: 's', name: 'Jet' }, text: ' ', when: 'now', helpers: [{ name: 'A', job: 'b' }] }, now), /task/);
+});
+test('subagents can be added and changed, with no doubles and no more than six', () => {
+  const a = M.join([], { name: ' Ann ', job: 'Reads' }); assert.deepEqual(a, [{ name: 'Ann', job: 'Reads' }]); assert.deepEqual(M.join(a, { name: 'Ann', job: 'Writes' }, 0), [{ name: 'Ann', job: 'Writes' }]);
+  assert.throws(() => M.join(a, { name: 'ann', job: 'x' }), /already/); assert.throws(() => M.join(a, { name: 'B', job: '' }), /does/); assert.throws(() => M.join(a, { name: '', job: 'x' }), /name/);
+  const six = [1, 2, 3, 4, 5, 6].map(i => ({ name: `n${i}`, job: 'x' })); assert.throws(() => M.join(six, { name: 'n7', job: 'x' }), /up to 6/); assert.deepEqual(M.team([null, 5, { name: 'a' }]), []); assert.deepEqual(M.team('x'), []);
+});

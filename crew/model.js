@@ -18,9 +18,26 @@ const M = (() => {
     return g;
   }
 
+  // An agent's subagents: a short list of names and jobs, kept clean whatever was saved.
+  const LIMIT = 6, flat = (x, n) => str(x, 2000).replace(/\s+/g, ' ').slice(0, n);
+  function team(raw) {
+    const seen = new Set();
+    return (Array.isArray(raw) ? raw : []).map(h => ({ name: flat(h?.name, 40), job: flat(h?.job, 300) })).filter(h => h.name && h.job && !seen.has(h.name.toLowerCase()) && seen.add(h.name.toLowerCase())).slice(0, LIMIT);
+  }
+  // Adds one subagent, or changes the one at position `at`.
+  function join(raw, h, at = -1) {
+    const now = team(raw), one = { name: flat(h.name, 40), job: flat(h.job, 300) };
+    if (!one.name) throw Error('Give the subagent a name.'); if (!one.job) throw Error('Say what this subagent does.');
+    if (now.some((x, i) => i !== at && x.name.toLowerCase() === one.name.toLowerCase())) throw Error('This agent already has a subagent with that name.');
+    if (now[at]) return now.map((x, i) => i === at ? one : x);
+    if (now.length >= LIMIT) throw Error(`An agent can have up to ${LIMIT} subagents. Remove one first.`);
+    return [...now, one];
+  }
+  const brief = (text, helpers) => helpers.length ? `${text}\n\nUse subagents for this task. Start one for each helper below that has something to do, and give it its job plus everything it needs to know. Skip a helper if no part of the task fits it. Check what they bring back, then give me one combined answer.\n${helpers.map(h => `- ${h.name}: ${h.job}`).join('\n')}` : text;
+
   // Turns the form into the request that Claude's scheduled tasks take.
-  function order({ agent, name, text, env, when, time, tz }, now) {
-    const prompt = str(text, 20000), title = agent ? `${agent.name}: ${prompt}`.replace(/\s+/g, ' ').slice(0, 80) : str(name, 80);
+  function order({ agent, name, text, env, when, time, tz, helpers }, now) {
+    const words = str(text, 20000), prompt = words && brief(words, team(helpers)), title = agent ? `${agent.name}: ${words}`.replace(/\s+/g, ' ').slice(0, 80) : str(name, 80);
     if (!title) throw Error('Give the agent a name.'); if (!prompt) throw Error('Write the task first.');
     const o = { name: title, prompt, initiation: 'human_request', ...(agent ? { persistent_session_id: agent.id } : { create_new_session_on_fire: true, ...(env ? { environment_id: env } : {}) }) };
     if (when === 'now') return { ...o, run_once_at: new Date(now + 9e4).toISOString().replace(/\.\d+Z$/, 'Z') };
@@ -40,6 +57,6 @@ const M = (() => {
     for (let t of tries) { if (typeof t === 'string') try { t = JSON.parse(t); } catch { continue; } if (t && typeof t === 'object') return t; }
     return {};
   }
-  return { group, order, words, ago, unwrap };
+  return { group, team, join, order, words, ago, unwrap };
 })();
 if (typeof module !== 'undefined') module.exports = M;

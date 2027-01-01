@@ -5,6 +5,7 @@
 ## What it does
 - **See:** every open Claude session, grouped as Needs you, Working now, Ready for a task, and quiet for over a week.
 - **Assign:** send a task to an agent, once or on a repeat, or start a new agent in the cloud or on the laptop.
+- **Subagents:** give an agent up to six named helpers, each with a job. The list is saved on the page and added to the tasks sent to that agent, which starts the helpers itself.
 - **Control:** run, pause or delete repeating jobs. Stopping or approving opens the agent in Claude.
 
 ## How it works
