@@ -9,7 +9,7 @@
 
 ## How it works
 - A private claude.ai page. It can't run as a plain website, because only Claude can reach the agents.
-- Pages may not list sessions or message them. So a small helper session writes the list to the page's private database when the owner taps Refresh, and tasks travel as one-time scheduled tasks aimed at a session.
+- Pages may not list sessions or message them. So the chat that made the page writes the list to its private database when the owner taps Refresh (other sessions need approval for every save), and tasks travel as one-time scheduled tasks aimed at a session.
 - The database can be read and written by the owner only.
 - The code holds no agent names, ids or other personal data.
 
