@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crew control room</title>
+<meta name="claude:search" content="Crew is a dark, warmly lit control room for planning a team of AI agents. You add companies, create agents with illustrated characters in three steps, and arrange who reports to whom on a map you can pan and zoom. Each agent has a job, rules and permissions. It works like an org chart builder or team map.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c1216">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c1216'/%3E%3Cpath d='M5 22a11 11 0 0 1 22 0' fill='none' stroke='%23ffb98a' stroke-width='4' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1 id="team">My team</h1>
+  <div class="seg" role="group" aria-label="View"><button type="button" id="v-map">Map</button><button type="button" id="v-list">List</button></div>
+  <nav aria-label="Team actions">
+    <button type="button" id="b-manage">Manage</button>
+    <button type="button" id="b-company">Add company</button>
+    <button type="button" id="b-agent" class="main">New agent</button>
+  </nav>
+</header>
+<p id="banner" hidden>This is an example team. <button type="button" id="b-fresh" class="link">Clear it and start mine</button></p>
+<main>
+  <div id="map" tabindex="0" role="group" aria-label="Team map. Drag to move, pinch or scroll to zoom, arrow keys to move."><div id="world"></div></div>
+  <div id="list" hidden></div>
+  <div id="empty" hidden><h2>Your team starts here</h2><p>Add a company and it comes with two managers. Or create one agent that works just for you.</p><button type="button" class="main" id="e-company">Add company</button><button type="button" id="e-agent">New agent</button></div>
+  <div id="zoom" role="group" aria-label="Zoom"><button type="button" id="z-out" aria-label="Zoom out">−</button><output id="z-val">100%</output><button type="button" id="z-in" aria-label="Zoom in">+</button><button type="button" id="z-fit">Fit</button></div>
+</main>
+<dialog id="d-agent" class="wizard" aria-labelledby="w-title"></dialog>
+<dialog id="d-company" aria-labelledby="c-title"></dialog>
+<dialog id="d-manage" aria-labelledby="m-title"></dialog>
+<dialog id="d-sheet" class="sheet" aria-labelledby="s-name"></dialog>
+<div id="toast" role="status" popover="manual"></div>
+<script src="faces.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
