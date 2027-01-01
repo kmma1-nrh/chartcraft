@@ -32,9 +32,9 @@ test('a task carries the subagents the agent should use', () => {
   assert.equal(o.name, 'Jet: Build it'); assert.match(o.prompt, /^Build it\n\nUse subagents/); assert.ok(o.prompt.endsWith('\n- Checker: Tests it'));
   assert.equal(M.order({ agent: { id: 's', name: 'Jet' }, text: 'Build it', when: 'now', helpers: [] }, now).prompt, 'Build it'); assert.throws(() => M.order({ agent: { id: 's', name: 'Jet' }, text: ' ', when: 'now', helpers: [{ name: 'A', job: 'b' }] }, now), /task/);
 });
-test('subagents can be added and changed, with no doubles and no more than six', () => {
+test('subagents can be added and changed, with no doubles and no more than ten', () => {
   const a = M.join([], { name: ' Ann ', job: 'Reads' }); assert.deepEqual(a, [{ name: 'Ann', job: 'Reads' }]); assert.deepEqual(M.join(a, { name: 'Ann', job: 'Writes' }, 0), [{ name: 'Ann', job: 'Writes' }]);
   assert.throws(() => M.join(a, { name: 'ann', job: 'x' }), /already/); assert.throws(() => M.join(a, { name: 'B', job: '' }), /does/); assert.throws(() => M.join(a, { name: '', job: 'x' }), /name/);
-  const six = [1, 2, 3, 4, 5, 6].map(i => ({ name: `n${i}`, job: 'x' })); assert.throws(() => M.join(six, { name: 'n7', job: 'x' }), /up to 6/); assert.deepEqual(M.team([null, 5, { name: 'a' }]), []); assert.deepEqual(M.team('x'), []);
+  const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => ({ name: `n${i}`, job: 'x' })); assert.throws(() => M.join(ten, { name: 'n11', job: 'x' }), /up to 10/); assert.equal(M.join(ten.slice(0, 9), { name: 'n10', job: 'x' }).length, 10); assert.deepEqual(M.team([null, 5, { name: 'a' }]), []); assert.deepEqual(M.team('x'), []);
 });
 test('run results read the same with or without the long prefix', () => assert.deepEqual([{ last_run: { status: 'ROUTINE_RUN_STATUS_PENDING' } }, { last_run: { status: 'FAILED' } }, {}, undefined].map(M.run), ['PENDING', 'FAILED', '', '']));

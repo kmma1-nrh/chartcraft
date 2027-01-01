@@ -19,7 +19,7 @@ const M = (() => {
   }
 
   // An agent's subagents: a short list of names and jobs, kept clean whatever was saved.
-  const LIMIT = 6, flat = (x, n) => str(x, 2000).replace(/\s+/g, ' ').slice(0, n);
+  const LIMIT = 10, flat = (x, n) => str(x, 2000).replace(/\s+/g, ' ').slice(0, n);
   function team(raw) {
     const seen = new Set();
     return (Array.isArray(raw) ? raw : []).map(h => ({ name: flat(h?.name, 40), job: flat(h?.job, 300) })).filter(h => h.name && h.job && !seen.has(h.name.toLowerCase()) && seen.add(h.name.toLowerCase())).slice(0, LIMIT);
