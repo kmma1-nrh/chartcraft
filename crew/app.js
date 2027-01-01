@@ -8,10 +8,19 @@
   let tt; const tip = $('#toast'); function toast(t) { clearTimeout(tt); tip.textContent = t; tip.hidePopover?.(); tip.showPopover?.(); tt = setTimeout(() => tip.hidePopover?.(), 6000); }
   const notice = t => { $('#notice').textContent = t || ''; $('#notice').hidden = !t; };
   const why = e => ({
-    approval_required: 'Claude needs your OK for this. Try again and choose Allow.', consent_required: 'Claude needs your OK for this. Try again and choose Allow.', not_in_manifest: 'This page isn’t allowed to use Claude Code. Allow it in this page’s settings, then try again.',
-    server_not_connected: 'Claude Code isn’t connected to this page.', needs_reauth: 'Your Claude Code connection has expired. Reconnect it in claude.ai settings.', blocked_by_policy: 'Claude doesn’t let this page do that.', rate_limited: 'Too many requests. Wait a minute, then try again.',
+    approval_required: 'Claude needs your OK for this. Try again and choose Allow.', consent_required: 'Claude needs your OK for this. Try again and choose Allow.', not_in_manifest: 'This app doesn’t have your permission to use Claude Code. Tap Connect to Claude and choose Allow.', selection_required: 'Claude Code is connected twice. Choose one when Claude asks.',
+    server_not_connected: 'Claude Code isn’t connected to this page.', needs_reauth: 'Your Claude Code connection has expired. Reconnect it in claude.ai settings.', blocked_by_policy: 'Claude doesn’t let this app do that.', rate_limited: 'Too many requests. Wait a minute, then try again.',
   })[e?.code] || `That didn’t work${e?.message ? `: ${String(e.message).slice(0, 200)}` : ''}. Check your agents in Claude before you send it again.`;
-  const call = async (tool, input) => { if (!mcp) throw { code: 'server_not_connected' }; return M.unwrap(await mcp.callTool(CCR, tool, input, { cache: false })); };
+  // Says why Claude refused, offers to ask again, and keeps the reason in the owner's own database so it can be looked up.
+  let trouble = null, auth = '';
+  const keep = () => { if (db && trouble) db.doc('live/trouble').set(trouble).catch(() => {}); };
+  function problem(tool, e) {
+    trouble = { at: new Date().toISOString(), tool, code: String(e?.code || 'unknown'), message: String(e?.message || '').slice(0, 300), ready: !!mcp, tools: can || [], auth }; keep();
+    if (e?.code !== 'tool_error') { $('#link p').textContent = `The app isn’t connected to your agents, so it can’t send or refresh. ${why(e)}`; $('#link').hidden = false; }
+  }
+  const call = async (tool, input) => {
+    try { if (!mcp) throw { code: 'server_not_connected' }; const r = M.unwrap(await mcp.callTool(CCR, tool, input, { cache: false })); $('#link').hidden = true; return r; } catch (e) { problem(tool, e); throw e; }
+  };
   const able = t => !!mcp && (!can || can.includes(t));
 
   // ---- main screen
@@ -55,13 +64,14 @@
     q('#f').onsubmit = async e => {
       e.preventDefault(); let o; const text = q('#f-text').value, when = q('#f-when').value;
       try { o = M.order({ agent, name: q('#f-name')?.value, text, env: q('#f-env')?.value, when, time: q('#f-time').value, tz, helpers: agent && q('#f-use').checked ? crew(agent.id) : [] }, Date.now()); } catch (x) { err.textContent = x.message; return; }
-      if (!able('create_trigger')) { try { await navigator.clipboard.writeText(o.prompt); err.innerHTML = `Copied. <a class="btn" target="_blank" rel="noopener" href="${agent ? link(agent.id) : 'https://claude.ai/code'}">Open Claude</a>`; } catch { err.textContent = 'Copying was blocked. Select the text and copy it yourself.'; } return; }
+      const copy = async () => { const go = `<a class="btn" target="_blank" rel="noopener" href="${agent ? link(agent.id) : 'https://claude.ai/code'}">Open ${agent ? 'agent' : 'Claude'}</a>`; try { await navigator.clipboard.writeText(o.prompt); err.innerHTML = `Copied. Open it and paste the task there. ${go}`; } catch { err.innerHTML = `Copying was blocked. Select the text, copy it, then paste it there. ${go}`; } };
+      if (!able('create_trigger')) { await copy(); return; }
       const b = q('#f-go'); b.disabled = true; b.textContent = 'Sending';
       try {
         const r = await call('create_trigger', o), id = r.trigger?.id || r.id || ''; store.set(key, '');
         if (db && agent) await db.collection('tasks').add({ agent: agent.id, text: text.trim().slice(0, 2000), at: new Date().toISOString(), trigger: id, when }).catch(() => {});
         toast(when === 'now' ? 'Sent. It starts within about two minutes.' : `Set. ${M.words(o.cron_expression)}.`); done(); readJobs(); if (when === 'now') setTimeout(readJobs, 15e4);
-      } catch (x) { err.textContent = why(x); b.disabled = false; b.textContent = agent ? 'Send task' : 'Start agent'; }
+      } catch (x) { err.innerHTML = `${esc(why(x))} <button type="button" class="copy">Copy task and open ${agent ? 'agent' : 'Claude'} instead</button>`; $('.copy', err).onclick = copy; b.disabled = false; b.textContent = agent ? 'Send task' : 'Start agent'; }
     };
   }
 
@@ -106,13 +116,15 @@
     if (!envs.length && able('list_environments')) try { const r = await call('list_environments', { limit: 50 }); envs = (r.environments || []).filter(e => e.state === 'active' && e.environment_id).map(e => ({ id: e.environment_id, name: e.kind === 'bridge' ? `On your laptop: ${String(e.name).split(':')[1] || e.name}` : `In the cloud: ${e.name}` })); const sel = $('#f-env'); if (sel && envs.length) { sel.innerHTML = envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join(''); const c = envs.find(e => e.name.startsWith('In the cloud')); if (c) sel.value = c.id; } } catch { /* the cloud is used */ }
   };
   $('#b-fresh').onclick = refresh;
+  $('#link button').onclick = async e => { const b = e.currentTarget; b.disabled = true; b.textContent = 'Connecting'; try { if (!mcp) mcp = await claude.use('mcp'); await call('list_triggers', { limit: 1 }); toast('Connected.'); await tools(); readJobs(); draw(); } catch { /* the reason is on the page */ } b.disabled = false; b.textContent = 'Connect to Claude'; };
+  async function tools() { try { const s = (await mcp.listTools(CCR)).servers.find(s => s.server === CCR); can = s?.tools.map(t => t.name) || null; auth = s ? String(s.authStatus || '') : 'missing'; } catch (e) { can = null; auth = `list failed: ${e?.code}`; } if (can && !can.length) can = null; }
 
   // ---- connect
   (async () => {
     draw(); const late = setTimeout(() => { slow = true; draw(); }, 12000);
     if (!self.claude?.use) { clearTimeout(late); slow = true; draw(); notice('This app only works when you open it inside Claude, because that’s where your agents are.'); return; }
     claude.use('db').then(d => {
-      db = d; if (!db) { clearTimeout(late); slow = true; draw(); notice('Your agent list can’t be opened here. Sign in to Claude and open this page again.'); return; }
+      db = d; keep(); if (!db) { clearTimeout(late); slow = true; draw(); notice('Your agent list can’t be opened here. Sign in to Claude and open this page again.'); return; }
       const lost = () => notice('The list stopped updating. Close this page and open it again.');
       db.doc('live/agents').onSnapshot(s => { if (s.exists) { clearTimeout(late); live = s.data(); if (asked && Date.parse(live.at) >= asked) asked = 0; } else if (!s.metadata?.fromCache) { clearTimeout(late); live = { list: [], at: new Date().toISOString() }; } draw(); }, lost);
       db.doc('live/setup').onSnapshot(s => { setup = s.data(); jobs = jobs.filter(j => j.id !== setup?.refresh); draw(); }, lost);
@@ -121,7 +133,7 @@
       db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); sent(); }, lost);
     });
     mcp = await claude.use('mcp');
-    if (mcp) { try { can = (await mcp.listTools(CCR)).servers.find(s => s.server === CCR)?.tools.map(t => t.name) || null; } catch { can = null; } if (can && !can.length) can = null; readJobs(); }
+    if (mcp) { await tools(); if (can && !can.includes('create_trigger')) problem('create_trigger', { code: 'blocked_by_policy' }); readJobs(); } else problem('connect', { code: 'server_not_connected' });
     draw();
   })();
   setInterval(() => { if (!document.hidden) draw(); }, 6e4);
