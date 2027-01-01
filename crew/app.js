@@ -25,6 +25,7 @@
     $('#main').innerHTML = (live ? n || G.hidden.length ? '' : '<div class="empty"><h2>No open agents</h2><p>Start one with a name and a first task.</p></div>' : '') + sec('Needs you', 'needs') + sec('Working now', 'working') + sec('Ready for a task', 'free') + (jobs.length ? `<section><h2>Repeating jobs<span>${jobs.length}</span></h2>${jobs.map(jobRow).join('')}</section>` : '') + more('Quiet for over a week', 'old') + more('Hidden', 'hidden');
     const waiting = asked && (!live?.at || Date.parse(live.at) < asked);
     $('#fresh').textContent = !live ? (slow ? 'Your agents can’t be reached right now.' : 'Loading your agents') : waiting ? 'Checking your agents. This takes a minute or two.' : `${G.working.length} working, ${G.needs.length} need${G.needs.length === 1 ? 's' : ''} you. Updated ${M.ago(live.at, Date.now())}.`;
+    $('#ok').hidden = !waiting || !/^[\w-]+$/.test(setup?.keeper || ''); if (!$('#ok').hidden) $('#ok a').href = link(setup.keeper);
     $('#b-fresh').disabled = !!waiting || !setup?.refresh || !able('fire_trigger');
     $$('[data-id]', $('#main')).forEach(b => { b.onclick = () => show(b.dataset.id); }); if (keep) $(`#main [data-id="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
     $$('[data-job] button').forEach(b => { b.onclick = () => control(b); });
