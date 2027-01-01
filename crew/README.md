@@ -1,10 +1,11 @@
-# Crew
+# My Claude agents
 
-A control room for a small team of AI agents. Built one part at a time.
+See every Claude agent you have, which ones need you, and give them work.
 
-**Ready:** Part 1, Organization. Map and list of your team, new agent, new company, agent pages, backup.
-**Next:** Brain (shared notes), then agents that do real work, then the home screen and morning brief.
+This runs as a private page inside Claude, because only Claude can reach your agents. Opening `index.html` by itself only shows a message saying so.
 
-Agents can't do tasks yet. Your team is saved only in your browser.
+- `app.js`: the screens and the connection to Claude
+- `model.js`: sorting agents and building task orders
+- `faces.js`: the 12 characters
 
-Open `index.html` in a browser to run it. Run the tests with `node --test test/*.test.js`.
+Run the tests with `node --test test/*.test.js`.

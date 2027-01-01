@@ -1,77 +1,28 @@
-const test = require('node:test'), assert = require('node:assert/strict');
-const M = require('../model.js'), { FACES, face } = require('../faces.js');
-const team = () => {
-  let s = M.blank(); s = M.addCompany(s, { name: 'Acme', about: 'Lamps', color: '#3d8bff', managers: false }); const c = s.companies[0].id;
-  const add = (name, boss) => { s = M.addAgent(s, { name, face: FACES[0].id, job: 'SDR', company: c, boss }); return s.agents.at(-1).id; };
-  const a = add('A'), b = add('B', a), d = add('D', b); return { s, c, a, b, d };
-};
-const get = (s, id) => s.agents.find(x => x.id === id);
-
-test('a new company starts with two managers that are off', () => {
-  const s = M.addCompany(M.blank(), { name: ' Nova ' });
-  assert.equal(s.companies[0].name, 'Nova');
-  assert.deepEqual(s.agents.map(a => [a.job, a.on, a.company]), [['Head of Marketing', false, s.companies[0].id], ['Head of Sales', false, s.companies[0].id]]);
+const test = require('node:test'), assert = require('node:assert/strict'), M = require('../model.js'), { FACES, face } = require('../faces.js');
+const now = Date.parse('2027-01-10T12:00:00Z'), at = h => new Date(now - h * 36e5).toISOString();
+const S = (id, bucket, h, x = {}) => ({ id, title: id, bucket, where: 'bridge', created: at(h + 1), updated: at(h), ...x });
+test('agents land in the group that says what you should do', () => {
+  const g = M.group([S('a', 'WORKING', 0), S('b', 'BLOCKED', 1), S('c', 'COMPLETED', 2), S('d', 'REVIEW_READY', 3), S('e', 'FAILED', 1), S('f', 'COMPLETED', 24 * 9), S('g', 'COMPLETED', 1, { archived: true }), S('h', 'BLOCKED', 24 * 20)], {}, now);
+  const ids = k => g[k].map(a => a.id); assert.deepEqual([ids('needs'), ids('working'), ids('free'), ids('old')], [['b', 'e', 'd'], ['a'], ['c'], ['f', 'h']]);
 });
-test('blank names are refused and the state is left alone', () => {
-  const s = M.blank(), before = JSON.stringify(s);
-  assert.throws(() => M.addCompany(s, { name: '  ' }), /name/);
-  assert.throws(() => M.addAgent(s, { name: '', job: 'SDR', face: FACES[0].id }), /name/);
-  const t = team(); assert.throws(() => M.editAgent(t.s, t.a, { name: ' ' }), /name/);
-  assert.equal(JSON.stringify(s), before);
+test('a finished agent that still asks for something needs you', () => assert.equal(M.group([S('a', 'COMPLETED', 1, { needs: 'Pick one' })], {}, now).needs.length, 1));
+test('own name, face and hiding are kept apart from the live list', () => {
+  const g = M.group([S('a', 'WORKING', 0), S('b', 'WORKING', 0)], { a: { name: 'Jet', face: 'sol' }, b: { hidden: true } }, now);
+  assert.equal(g.working[0].name, 'Jet'); assert.equal(g.working[0].face, 'sol'); assert.deepEqual(g.hidden.map(a => a.id), ['b']);
 });
-test('an unwritten job description comes from the job', () => {
-  const { s, a } = team(); assert.equal(get(s, a).does, M.JOBS.find(j => j[0] === 'SDR')[2]);
+test('a face stays the same when newer agents appear', () => { const a = S('a', 'WORKING', 5), f = l => M.group(l, {}, now).working.find(x => x.id === 'a').face; assert.equal(f([a]), f([S('z', 'WORKING', 0), a])); });
+test('odd data never breaks the list', () => { const g = M.group([null, {}, { id: '../x', title: 'bad' }, { id: 'session_1' }, 5], { session_1: { face: 'nope' } }, now); assert.deepEqual(Object.values(g).flat().map(a => [a.id, a.name]), [['session_1', 'Untitled']]); assert.ok(FACES.some(f => f.id === g.old[0].face)); assert.equal(M.group(undefined, undefined, now).needs.length, 0); });
+test('a task for an existing agent goes to that agent, soon, once', () => {
+  const t = M.order({ agent: { id: 'session_1', name: 'Jet' }, text: ' Fix it ', when: 'now' }, now);
+  assert.deepEqual(t, { name: 'Jet: Fix it', prompt: 'Fix it', initiation: 'human_request', persistent_session_id: 'session_1', run_once_at: '2027-01-10T12:01:30Z' });
 });
-test('removing a boss moves reports up', () => {
-  const { s, a, b, d } = team(), n = M.removeAgent(s, b);
-  assert.equal(get(n, d).boss, a); assert.equal(n.agents.length, 2); assert.equal(s.agents.length, 3);
-  assert.equal(get(M.removeAgent(s, a), b).boss, null);
+test('a new agent starts fresh in the chosen place, on a repeat in local time', () => {
+  const t = M.order({ name: 'News', text: 'Read the news', env: 'env_1', when: 'weekdays', time: '08:37', tz: 'America/New_York' }, now);
+  assert.deepEqual(t, { name: 'News', prompt: 'Read the news', initiation: 'human_request', create_new_session_on_fire: true, environment_id: 'env_1', cron_expression: 'CRON_TZ=America/New_York 37 8 * * 1-5' });
+  assert.match(M.order({ name: 'N', text: 'x', when: 'daily', time: '00:05', tz: 'UTC' }, now).cron_expression, / 5 0 \* \* \*$/);
 });
-test('nobody can report to themselves or to someone beneath them', () => {
-  const { s, a, b, d, c } = team();
-  assert.throws(() => M.editAgent(s, a, { boss: d }), /report/);
-  assert.throws(() => M.editAgent(s, a, { boss: a }), /report/);
-  assert.deepEqual(M.bosses(s, a, c).map(x => x.id), []);
-  assert.deepEqual(M.bosses(s, d, c).map(x => x.id), [a, b]);
-});
-test('moving company takes the people beneath and clears the old boss', () => {
-  const t = team(), s = M.addCompany(t.s, { name: 'Two', managers: false }), to = s.companies[1].id, n = M.editAgent(s, t.b, { company: to });
-  assert.equal(get(n, t.b).company, to); assert.equal(get(n, t.b).boss, null);
-  assert.equal(get(n, t.d).company, to); assert.equal(get(n, t.d).boss, t.b); assert.equal(get(n, t.a).company, t.c);
-});
-test('removing a company removes its agents only', () => {
-  const t = team(), s = M.addAgent(t.s, { name: 'Free', job: 'Assistant', face: FACES[1].id }), n = M.removeCompany(s, t.c);
-  assert.deepEqual(n.agents.map(a => a.name), ['Free']); assert.equal(n.companies.length, 0);
-});
-test('editing a company keeps its agents and refuses a blank name', () => {
-  const t = team(), n = M.editCompany(t.s, t.c, { name: 'New', about: 'x', site: '', color: 'nope' });
-  assert.equal(n.companies[0].name, 'New'); assert.equal(n.companies[0].color, '#3d8bff'); assert.equal(n.agents.length, 3);
-  assert.throws(() => M.editCompany(t.s, t.c, { name: '' }), /name/);
-});
-test('activity records only what happened', () => {
-  const { s, a } = team(), n = M.editAgent(s, a, { on: false });
-  assert.deepEqual(get(n, a).log.map(l => l.text), ['Switched off', 'Joined the team']);
-});
-test('no two cards on the map overlap and every agent is on it', () => {
-  for (const s of [M.sample(), M.blank(), team().s]) {
-    const { nodes, w, h } = M.layout(s);
-    assert.equal(nodes.length, 1 + s.companies.length + s.agents.length);
-    nodes.forEach((p, i) => { assert.ok(p.x >= 0 && p.y >= 0 && p.x + p.w <= w && p.y + p.h <= h);
-      nodes.slice(i + 1).forEach(q => assert.ok(p.x + p.w <= q.x || q.x + q.w <= p.x || p.y + p.h <= q.y || q.y + q.h <= p.y, `${p.id} over ${q.id}`)); });
-  }
-});
-test('a backup comes back the same', () => { const s = M.sample(); assert.deepEqual(M.parse(JSON.stringify(s)), s); });
-test('bad backups are refused', () => {
-  for (const t of ['', 'hello', '[]', '{}', 'null', '{"app":"crew","v":1}', '{"app":"crew","v":9,"companies":[],"agents":[]}']) assert.throws(() => M.parse(t), /backup/);
-});
-test('a tampered backup is made safe', () => {
-  const t = team(), s = structuredClone(t.s);
-  s.agents[0].boss = t.d; s.agents[1].face = '"><img>'; s.agents[2].company = 'gone'; s.companies[0].color = 'red;x'; s.agents[0].id = 'x" onclick="';
-  const n = M.parse(JSON.stringify(s)); assert.equal(M.layout(n).nodes.length, 1 + n.companies.length + n.agents.length);
-  assert.ok(n.agents.every(a => /^[a-z0-9]+$/.test(a.id) && FACES.some(f => f.id === a.face)));
-  assert.match(n.companies[0].color, /^#[0-9a-f]{6}$/);
-});
-test('there are 12 characters, each its own drawing', () => {
-  assert.equal(FACES.length, 12); assert.equal(new Set(FACES.map(f => f.id)).size, 12);
-  assert.equal(new Set(FACES.map(f => face(f.id, true).replace(/\bg\d+/g, ''))).size, 12);
-});
+test('empty tasks and bad times are refused', () => { assert.throws(() => M.order({ name: 'N', text: ' ', when: 'now' }, now), /task/); assert.throws(() => M.order({ name: '', text: 'x', when: 'now' }, now), /name/); assert.throws(() => M.order({ name: 'N', text: 'x', when: 'daily', time: '', tz: 'UTC' }, now), /time/); });
+test('schedules read as plain words', () => { assert.equal(M.words('CRON_TZ=America/New_York 37 8 * * 1-5'), 'Weekdays at 8:37 AM'); assert.equal(M.words('5 0 * * *'), 'Every day at 12:05 AM UTC'); assert.equal(M.words('0 */4 * * *'), 'On a custom schedule'); });
+test('times read as plain words', () => assert.deepEqual([0.001, 0.5, 3, 30, 24 * 40].map(h => M.ago(at(h), now)), ['just now', '30 min ago', '3 h ago', 'yesterday', '40 days ago']));
+test('answers from Claude are read whichever way they are wrapped', () => { assert.equal(M.unwrap({ payload: { trigger: { id: 't' } } }).trigger.id, 't'); assert.equal(M.unwrap({ content: [{ type: 'text', text: '{"data":[]}' }] }).data.length, 0); assert.equal(M.unwrap({ payload: '{"a":1}' }).a, 1); assert.deepEqual(M.unwrap({ content: [{ type: 'text', text: 'done' }] }), {}); });
+test('there are 12 characters, each its own drawing', () => { assert.equal(FACES.length, 12); assert.equal(new Set(FACES.map(f => face(f.id, true).replace(/\bg\d+/g, ''))).size, 12); });

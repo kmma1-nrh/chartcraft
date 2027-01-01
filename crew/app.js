@@ -1,181 +1,105 @@
 {
   const $ = (s, el = document) => el.querySelector(s), $$ = (s, el = document) => [...el.querySelectorAll(s)];
-  const esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
-  const KEY = 'crew', bg = id => FACES.find(f => f.id === id).bg, letter = x => esc([...x.trim()][0]?.toUpperCase() || '?');
+  const esc = x => String(x).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`), bg = id => FACES.find(f => f.id === id).bg;
+  const CCR = 'Claude Code Remote', tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', link = id => `https://claude.ai/code/${id}`;
+  let db, mcp, can = null, live, setup, looks = {}, tasks = [], jobs = [], envs = [], G = M.group([], {}, 0), open = null, slow = false, asked = 0;
 
-  // ---- what is saved
-  let S, blocked = false, damaged = null;
-  const read = k => { try { return localStorage.getItem(k); } catch { blocked = true; return null; } };
-  const write = (k, v) => { try { localStorage.setItem(k, v); } catch { blocked = true; } };
-  const old = read(KEY); try { S = old ? M.parse(old) : M.sample(); } catch { S = M.sample(); damaged = old; write(KEY + '-damaged', old); }
-  write(KEY, JSON.stringify(S)); // keeps the example's ids steady, so an unfinished agent still points at the right company
-  let ui = { view: innerWidth < 700 ? 'list' : 'map', agent: null, company: null }; try { ui = { ...ui, ...JSON.parse(read(KEY + '-ui') || '{}') }; } catch {}
-  const saveUi = () => write(KEY + '-ui', JSON.stringify(ui));
-  const commit = n => { S = n; write(KEY, JSON.stringify(S)); draw(); };
-  const attempt = (fn, box) => { try { commit(fn()); if (box) box.textContent = ''; return true; } catch (e) { if (box) box.textContent = e.message; else toast(e.message); return false; } };
+  const store = { get: k => { try { return localStorage.getItem(k) || ''; } catch { return ''; } }, set: (k, v) => { try { v ? localStorage.setItem(k, v) : localStorage.removeItem(k); } catch {} } };
+  let tt; const tip = $('#toast'); function toast(t) { clearTimeout(tt); tip.textContent = t; tip.hidePopover?.(); tip.showPopover?.(); tt = setTimeout(() => tip.hidePopover?.(), 6000); }
+  const notice = t => { $('#notice').textContent = t || ''; $('#notice').hidden = !t; };
+  const why = e => ({
+    approval_required: 'Claude needs your OK for this. Try again and choose Allow.', consent_required: 'Claude needs your OK for this. Try again and choose Allow.', not_in_manifest: 'This page isn’t allowed to use Claude Code. Allow it in this page’s settings, then try again.',
+    server_not_connected: 'Claude Code isn’t connected to this page.', needs_reauth: 'Your Claude Code connection has expired. Reconnect it in claude.ai settings.', blocked_by_policy: 'Claude doesn’t let this page do that.', rate_limited: 'Too many requests. Wait a minute, then try again.',
+  })[e?.code] || `That didn’t work${e?.message ? `: ${String(e.message).slice(0, 200)}` : ''}. Check your agents in Claude before you send it again.`;
+  const call = async (tool, input) => { if (!mcp) throw { code: 'server_not_connected' }; return M.unwrap(await mcp.callTool(CCR, tool, input, { cache: false })); };
+  const able = t => !!mcp && (!can || can.includes(t));
 
-  let tt; const tip = $('#toast');
-  function toast(text, act, fn) {
-    clearTimeout(tt); tip.textContent = text; if (act) { const b = document.createElement('button'); b.type = 'button'; b.textContent = act; b.onclick = () => { tip.hidePopover?.(); fn(); }; tip.append(b); }
-    tip.hidePopover?.(); tip.showPopover?.(); tt = setTimeout(() => tip.hidePopover?.(), act ? 9000 : 4000);
-  }
-
-  // ---- map
-  const map = $('#map'), world = $('#world'); let L, cam = { x: 0, y: 0, k: 1 };
-  const place = () => { world.style.transform = `translate(${cam.x}px,${cam.y}px) scale(${cam.k})`; $('#z-val').textContent = `${Math.round(cam.k * 100)}%`; };
-  function fit() {
-    const w = map.clientWidth, h = map.clientHeight; if (!w || !h) return;
-    cam.k = Math.min(1, Math.max(w < 700 ? .65 : .3, Math.min(w / L.w, (h - 70) / L.h)));
-    cam.x = (w - L.w * cam.k) / 2; cam.y = Math.max(0, (h - 70 - L.h * cam.k) * .3); place();
-  }
-  function zoom(f, x = map.clientWidth / 2, y = map.clientHeight / 2) { const k = Math.min(2, Math.max(.2, cam.k * f)), r = k / cam.k; cam = { k, x: x - (x - cam.x) * r, y: y - (y - cam.y) * r }; place(); }
-  const state = a => a.on ? '<small class="on">On</small>' : '<small>Off</small>';
-  const count = n => `${n} agent${n === 1 ? '' : 's'}`;
-  function card(o) {
-    const st = `style="left:${o.x}px;top:${o.y}px;width:${o.w}px;height:${o.h}px`;
-    if (o.type === 'you') return `<button type="button" class="card you" data-you ${st}"><span class="badge">${letter(S.name)}</span><span><b>${esc(S.name)}</b><small>You decide. ${count(S.agents.length)}.</small></span></button>`;
-    if (o.type === 'company') { const c = S.companies.find(x => x.id === o.id); return `<button type="button" class="card company" data-company="${c.id}" ${st};--k:${c.color}"><span class="badge">${letter(c.name)}</span><span><b>${esc(c.name)}</b><small>${esc(c.about || count(S.agents.filter(a => a.company === c.id).length))}</small></span></button>`; }
-    const a = S.agents.find(x => x.id === o.id); return `<button type="button" class="card" data-agent="${a.id}" ${st}"><span class="pic">${face(a.face)}</span><span><b>${esc(a.name)}</b><small>${esc(a.job)}</small>${state(a)}</span></button>`;
-  }
-  const link = ([a, b, how]) => { if (how === 'side') { const x = a.x + 13, y = b.y + b.h / 2; return `M${x} ${a.y + a.h}V${y - 10}Q${x} ${y} ${x + 10} ${y}H${b.x}`; } const x1 = a.x + a.w / 2, y1 = a.y + a.h, x2 = b.x + b.w / 2, m = (y1 + b.y) / 2; return `M${x1} ${y1}C${x1} ${m} ${x2} ${m} ${x2} ${b.y}`; };
-  function drawList() {
-    const row = (a, d) => `<button type="button" class="row" data-agent="${a.id}" style="margin-left:${Math.min(d, 4) * 20}px;width:calc(100% - ${Math.min(d, 4) * 20}px)"><i class="pic">${face(a.face)}</i><span><b>${esc(a.name)}</b><small>${esc(a.job)}</small></span>${state(a)}</button>`;
-    const tree = (c, b, d = 0) => S.agents.filter(a => a.company === c && a.boss === b).map(a => row(a, d) + tree(c, a.id, d + 1)).join('');
-    $('#list').innerHTML = (S.agents.some(a => !a.company) ? `<section><div class="head"><h2>Works just for you</h2></div>${tree(null, null)}</section>` : '') + S.companies.map(c => `<section><div class="head"><span class="badge" style="--k:${c.color}">${letter(c.name)}</span><h2>${esc(c.name)}</h2><button type="button" data-company="${c.id}" aria-label="Edit ${esc(c.name)}">Edit</button></div>${tree(c.id, null) || '<p class="lead">No agents here yet.</p>'}</section>`).join('');
-  }
-  let shape = '';
+  // ---- main screen
+  const where = a => a.where === 'laptop' ? 'On your laptop' : 'In the cloud';
+  const line = a => a.group === 'working' ? 'Working now' : a.needs || (a.state === 'REVIEW_READY' ? 'Finished. Ready for you to check.' : a.state === 'FAILED' ? 'Stopped because of a problem.' : a.did) || (a.group === 'needs' ? 'Waiting for your answer.' : 'Waiting for a task.');
+  const card = a => `<button type="button" class="agent ${a.group}" data-id="${esc(a.id)}"><span class="pic" style="--k:${bg(a.face)}">${face(a.face)}</span><span class="txt"><b>${esc(a.name)}</b><p>${esc(line(a))}</p><small>${where(a)}, ${M.ago(a.updated, Date.now())}</small></span></button>`;
+  const jobRow = j => `<div class="job"><div><b>${esc(j.name || 'Repeating job')}</b><small>${esc(M.words(j.cron_expression))}${j.enabled === false ? '. Paused.' : ''}${j.last_run?.status === 'FAILED' ? '. The last run failed.' : ''}</small></div><div class="acts" data-job="${esc(j.id)}"><button type="button" data-do="run">Run now</button><button type="button" data-do="pause">${j.enabled === false ? 'Resume' : 'Pause'}</button><button type="button" data-do="drop">Delete</button></div></div>`;
   function draw() {
-    const none = !S.agents.length && !S.companies.length, list = ui.view === 'list', was = document.activeElement?.closest?.('[data-agent],[data-company],[data-you]')?.dataset;
-    L = M.layout(S); world.style.width = `${L.w}px`; world.style.height = `${L.h}px`;
-    world.innerHTML = `<svg width="${L.w}" height="${L.h}" aria-hidden="true"><path d="${L.links.map(link).join('')}"/></svg>${L.nodes.map(card).join('')}`;
-    drawList(); $('#team').textContent = S.name; $('#banner').hidden = !S.example; $('#empty').hidden = !none;
-    map.hidden = $('#zoom').hidden = list; $('#list').hidden = !list; $('#v-map').setAttribute('aria-pressed', !list); $('#v-list').setAttribute('aria-pressed', list);
-    const now = `${L.w}x${L.h}${ui.view}`; if (now !== shape) { shape = now; fit(); }
-    const k = was && Object.keys(was)[0]; if (k) $(`main [data-${k}${was[k] ? `="${was[k]}"` : ''}]:not([hidden] *)`)?.focus({ preventScroll: true });
+    G = M.group(live?.list, looks, Date.now()); const all = [...G.needs, ...G.working, ...G.free, ...G.old], n = all.length, keep = document.activeElement?.dataset?.id, opened = new Set($$('main details[open]').map(d => d.id));
+    const sec = (t, k) => G[k].length ? `<section><h2>${t}<span>${G[k].length}</span></h2><div class="grid">${G[k].map(card).join('')}</div></section>` : '', more = (t, k) => G[k].length ? `<details id="d-${k}" ${opened.has(`d-${k}`) ? 'open' : ''}><summary>${t} (${G[k].length})</summary><div class="grid">${G[k].map(card).join('')}</div></details>` : '';
+    $('#main').innerHTML = (live ? n || G.hidden.length ? '' : '<div class="empty"><h2>No open agents</h2><p>Start one with a name and a first task.</p></div>' : '') + sec('Needs you', 'needs') + sec('Working now', 'working') + sec('Ready for a task', 'free') + (jobs.length ? `<section><h2>Repeating jobs<span>${jobs.length}</span></h2>${jobs.map(jobRow).join('')}</section>` : '') + more('Quiet for over a week', 'old') + more('Hidden', 'hidden');
+    const waiting = asked && (!live?.at || Date.parse(live.at) < asked);
+    $('#fresh').textContent = !live ? (slow ? 'Your agents can’t be reached right now.' : 'Loading your agents') : waiting ? 'Checking your agents. This takes a minute or two.' : `${G.working.length} working, ${G.needs.length} need${G.needs.length === 1 ? 's' : ''} you. Updated ${M.ago(live.at, Date.now())}.`;
+    $('#b-fresh').disabled = !!waiting || !setup?.refresh || !able('fire_trigger');
+    $$('[data-id]', $('#main')).forEach(b => { b.onclick = () => show(b.dataset.id); }); if (keep) $(`#main [data-id="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
+    $$('[data-job] button').forEach(b => { b.onclick = () => control(b); });
+  }
+  async function refresh() {
+    asked = Date.now(); draw(); try { await call('fire_trigger', { trigger_id: setup.refresh }); setTimeout(() => { if (asked && Date.parse(live?.at) < asked) { asked = 0; draw(); toast('The list hasn’t updated yet. It will change by itself if the answer arrives.'); } }, 3e5); } catch (e) { asked = 0; draw(); toast(why(e)); }
+  }
+  async function control(b) {
+    const id = b.parentElement.dataset.job, j = jobs.find(x => x.id === id), what = b.dataset.do; if (!j) return;
+    if (what === 'drop' && !b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Delete for good?'; setTimeout(() => { if (b.isConnected) { delete b.dataset.sure; b.textContent = 'Delete'; } }, 5000); return; }
+    b.disabled = true;
+    try { if (what === 'run') await call('fire_trigger', { trigger_id: id }); else if (what === 'pause') await call('update_trigger', { trigger_id: id, enabled: j.enabled === false }); else await call('delete_trigger', { trigger_id: id });
+      toast({ run: 'Started.', pause: j.enabled === false ? 'Resumed.' : 'Paused.', drop: 'Deleted.' }[what]); await readJobs(); } catch (e) { toast(why(e)); b.disabled = false; }
+  }
+  async function readJobs() {
+    if (!able('list_triggers')) return;
+    try { const r = await call('list_triggers', { limit: 100, include_completed: true }), all = Array.isArray(r.data) ? r.data.filter(j => j && /^[\w-]+$/.test(j.id || '')) : []; jobs = all.filter(j => j.cron_expression && j.id !== setup?.refresh);
+      for (const t of tasks) { const s = all.find(j => j.id === t.trigger)?.last_run?.status; if (s && s !== t.status) { t.status = s; db?.doc(`tasks/${t.id}`).update({ status: s }).catch(() => {}); } } draw(); sent(); } catch { /* the rest of the page works without this list */ }
   }
 
-  const pts = new Map(); let moved = false;
-  map.addEventListener('pointerdown', e => { if (e.button) return; if (!pts.size) moved = false; pts.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY }); });
-  addEventListener('pointermove', e => {
-    const p = pts.get(e.pointerId); if (!p) return; const all = [...pts.values()], before = all.map(q => ({ ...q }));
-    if (!moved && all.length < 2 && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 7) return;
-    if (!moved) { moved = true; map.classList.add('drag'); }
-    p.x = e.clientX; p.y = e.clientY;
-    if (all.length === 1) { cam.x += p.x - before[0].x; cam.y += p.y - before[0].y; place(); return; }
-    const [a, b] = all, [c, d] = before, r = map.getBoundingClientRect(), mid = (u, v) => [(u.x + v.x) / 2 - r.left, (u.y + v.y) / 2 - r.top], [x0, y0] = mid(c, d), [x1, y1] = mid(a, b);
-    cam.x += x1 - x0; cam.y += y1 - y0; zoom(Math.hypot(a.x - b.x, a.y - b.y) / (Math.hypot(c.x - d.x, c.y - d.y) || 1), x1, y1);
-  });
-  for (const t of ['pointerup', 'pointercancel']) addEventListener(t, e => { pts.delete(e.pointerId); if (!pts.size) map.classList.remove('drag'); });
-  map.addEventListener('click', e => { if (moved) { e.stopPropagation(); e.preventDefault(); moved = false; } }, true);
-  map.addEventListener('wheel', e => { e.preventDefault(); const r = map.getBoundingClientRect(); zoom(Math.exp(-e.deltaY * (e.ctrlKey ? .01 : .0015)), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  map.addEventListener('keydown', e => { const d = { ArrowLeft: [60, 0], ArrowRight: [-60, 0], ArrowUp: [0, 60], ArrowDown: [0, -60] }[e.key]; if (d) { cam.x += d[0]; cam.y += d[1]; place(); e.preventDefault(); } else if (e.key === '+' || e.key === '=') zoom(1.2); else if (e.key === '-') zoom(1 / 1.2); });
-  map.addEventListener('focusin', e => { const c = e.target.closest('.card'); map.scrollLeft = map.scrollTop = 0; if (!c || !c.matches(':focus-visible')) return; const r = c.getBoundingClientRect(), m = map.getBoundingClientRect(); cam.x += Math.max(0, m.left + 16 - r.left) - Math.max(0, r.right - m.right + 16); cam.y += Math.max(0, m.top + 16 - r.top) - Math.max(0, r.bottom - m.bottom + 76); place(); });
-  const size = new ResizeObserver(() => fit()); size.observe(map);
-  $('#z-in').onclick = () => zoom(1.25); $('#z-out').onclick = () => zoom(1 / 1.25); $('#z-fit').onclick = fit;
-  for (const v of ['map', 'list']) $(`#v-${v}`).onclick = () => { ui.view = v; saveUi(); draw(); };
-  $('main').addEventListener('click', e => { const b = e.target.closest('[data-agent],[data-company],[data-you]'); if (!b) return; if (b.dataset.agent) openAgent(b.dataset.agent); else if (b.dataset.company) openCompany(b.dataset.company); else openManage(); });
-
-  // ---- shared form pieces
-  const opt = (v, t, sel) => `<option value="${esc(v)}" ${v === sel ? 'selected' : ''}>${esc(t)}</option>`;
-  const companyOpts = sel => opt('', 'None, works just for me', sel || '') + S.companies.map(c => opt(c.id, c.name, sel)).join('');
-  const bossOpts = (id, company, sel) => opt('', 'You', sel || '') + M.bosses(S, id, company).map(a => opt(a.id, `${a.name}, ${a.job}`, sel)).join('');
-  const show = d => { if (!d.open) d.showModal(); };
-
-  // ---- new agent, in three steps. The unfinished one is kept.
-  const W = $('#d-agent'), free = () => FACES.find(f => !S.agents.some(a => a.face === f.id)) || FACES[0];
-  function newAgent(company) {
-    if (!ui.agent) { const f = free(); ui.agent = { step: 0, face: f.id, name: f.name, named: false, job: '', does: '', company: company ?? S.companies[0]?.id ?? '', boss: '' }; }
-    if (company) { ui.agent.company = company; ui.agent.boss = ''; } wizard(); show(W);
-  }
-  function wizard(focus) {
-    const d = ui.agent; if (!S.companies.some(c => c.id === d.company)) d.company = ''; if (!M.bosses(S, null, d.company).some(b => b.id === d.boss)) d.boss = ''; saveUi();
-    const pages = [
-      () => `<h2 id="w-title">Choose a face</h2><p class="lead">You can change it later.</p><div class="faces">${FACES.map(f => `<button type="button" data-face="${f.id}" style="--k:${f.bg}" aria-pressed="${f.id === d.face}">${face(f.id)}<span>${f.name}${S.agents.some(a => a.face === f.id) ? ' (in use)' : ''}</span></button>`).join('')}</div>`,
-      () => `<h2 id="w-title">Name and job</h2><label class="f">Name<input id="w-name" maxlength="60" autocomplete="off" value="${esc(d.name)}"></label><label class="f">Job title <small>Pick one below or write your own</small><input id="w-job" maxlength="60" autocomplete="off" value="${esc(d.job)}"></label><div class="jobs">${M.JOBS.map(j => `<button type="button" data-job="${esc(j[0])}" aria-pressed="${j[0] === d.job}"><b>${j[0]}</b><small>${j[1]}</small></button>`).join('')}</div>`,
-      () => `<h2 id="w-title">Place in the team</h2><label class="f">Company<select id="w-company">${companyOpts(d.company)}</select></label><label class="f">Reports to<select id="w-boss">${bossOpts(null, d.company, d.boss)}</select></label><label class="f">What it does <small>Every task will start from this</small><textarea id="w-does" maxlength="2000">${esc(d.does)}</textarea></label>`,
-    ];
-    W.innerHTML = `<div class="stage" style="--k:${bg(d.face)}"><div class="fig">${face(d.face, innerWidth > 700)}</div><div class="who"><b></b><span></span></div></div><div><div class="body">${pages[d.step]()}</div><div class="foot"><button type="button" id="w-back">${d.step ? 'Back' : 'Cancel'}</button><span class="err" role="alert"></span><button type="button" class="main" id="w-next">${d.step < 2 ? 'Continue' : 'Add agent'}</button></div></div>`;
-    const who = () => { $('.who b', W).textContent = d.name || 'No name yet'; $('.who span', W).textContent = d.job || `Step ${d.step + 1} of 3`; }; who();
-    const keep = () => { saveUi(); who(); $('.err', W).textContent = ''; }, setJob = v => { const was = M.JOBS.find(j => j[0] === d.job)?.[2] || ''; if (!d.does || d.does === was) d.does = M.JOBS.find(j => j[0] === v)?.[2] || ''; d.job = v; };
-    $$('[data-face]', W).forEach(b => { b.onclick = () => { d.face = b.dataset.face; if (!d.named) d.name = FACES.find(f => f.id === d.face).name; const y = $('.body', W).scrollTop; wizard(); $('.body', W).scrollTop = y; $(`[data-face=${d.face}]`, W).focus({ preventScroll: true }); }; });
-    const marks = () => $$('[data-job]', W).forEach(b => b.setAttribute('aria-pressed', b.dataset.job === d.job));
-    $$('[data-job]', W).forEach(b => { b.onclick = () => { setJob(b.dataset.job); $('#w-job').value = d.job; marks(); keep(); }; });
-    const on = (id, fn) => { const el = $(id, W); if (el) el.oninput = () => { fn(el.value); keep(); }; };
-    on('#w-name', v => { d.name = v; d.named = true; }); on('#w-job', v => { setJob(v); marks(); }); on('#w-does', v => { d.does = v; }); on('#w-boss', v => { d.boss = v; });
-    on('#w-company', v => { d.company = v; d.boss = ''; $('#w-boss').innerHTML = bossOpts(null, v, ''); });
-    $('#w-back').onclick = () => { if (d.step) { d.step--; wizard(true); } else { ui.agent = null; saveUi(); W.close(); } };
-    $('#w-next').onclick = () => {
-      const err = $('.err', W);
-      if (d.step === 1 && !d.name.trim()) { err.textContent = 'Give the agent a name.'; $('#w-name').focus(); return; }
-      if (d.step === 1 && !d.job.trim()) { err.textContent = 'Pick or write a job title.'; $('#w-job').focus(); return; }
-      if (d.step < 2) { d.step++; wizard(true); return; }
-      if (attempt(() => M.addAgent(S, d), err)) { ui.agent = null; saveUi(); W.close(); const a = S.agents.at(-1); toast(`${a.name} joined the team.`, 'Open', () => openAgent(a.id)); }
+  // ---- the task form, shared by existing and new agents
+  const form = (key, isNew) => `<form id="f">${isNew ? `<label>Name<input id="f-name" maxlength="80" autocomplete="off" placeholder="Morning news"></label>` : ''}<label>${isNew ? 'What should it do?' : 'What do you need it to do?'}<textarea id="f-text" maxlength="20000">${esc(store.get(key))}</textarea></label>${isNew ? `<label>Where it runs<select id="f-env"><option value="">In the cloud</option>${envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join('')}</select></label>` : ''}<div class="two"><label>When<select id="f-when"><option value="now">Now, once</option><option value="daily">Every day</option><option value="weekdays">Weekdays</option></select></label><label id="f-tl" hidden>Time<input type="time" id="f-time" value="08:40"></label></div><p class="err" role="alert"></p><div class="btns"><button class="main" id="f-go">${isNew ? 'Start agent' : 'Send task'}</button></div></form>`;
+  function wire(box, key, agent, done) {
+    const q = s => $(s, box), err = q('.err'); q('#f-text').oninput = e => { store.set(key, e.target.value); err.textContent = ''; }; q('#f-when').onchange = e => { q('#f-tl').hidden = e.target.value === 'now'; };
+    if (!able('create_trigger')) { q('#f-go').textContent = agent ? 'Copy task and open agent' : 'Copy task and open Claude'; }
+    q('#f').onsubmit = async e => {
+      e.preventDefault(); let o; const text = q('#f-text').value, when = q('#f-when').value;
+      try { o = M.order({ agent, name: q('#f-name')?.value, text, env: q('#f-env')?.value, when, time: q('#f-time').value, tz }, Date.now()); } catch (x) { err.textContent = x.message; return; }
+      if (!able('create_trigger')) { try { await navigator.clipboard.writeText(o.prompt); err.innerHTML = `Copied. <a class="btn" target="_blank" rel="noopener" href="${agent ? link(agent.id) : 'https://claude.ai/code'}">Open Claude</a>`; } catch { err.textContent = 'Copying was blocked. Select the text and copy it yourself.'; } return; }
+      const b = q('#f-go'); b.disabled = true; b.textContent = 'Sending';
+      try {
+        const r = await call('create_trigger', o), id = r.trigger?.id || r.id || ''; store.set(key, '');
+        if (db && agent) await db.collection('tasks').add({ agent: agent.id, text: o.prompt.slice(0, 2000), at: new Date().toISOString(), trigger: id, when }).catch(() => {});
+        toast(when === 'now' ? 'Sent. It starts within about two minutes.' : `Set. ${M.words(o.cron_expression)}.`); done(); readJobs(); if (when === 'now') setTimeout(readJobs, 15e4);
+      } catch (x) { err.textContent = why(x); b.disabled = false; b.textContent = agent ? 'Send task' : 'Start agent'; }
     };
-    if (focus) { const t = $('h2', W); t.tabIndex = -1; t.focus(); }
-  }
-
-  // ---- company: new or edit
-  const C = $('#d-company');
-  function openCompany(id) {
-    const c = S.companies.find(x => x.id === id), d = c ? { ...c } : ui.company ||= { name: '', about: '', site: '', color: M.COLORS[S.companies.length % M.COLORS.length] };
-    C.innerHTML = `<div class="body"><h2 id="c-title">${c ? 'Edit company' : 'Add company'}</h2><label class="f">Name<input id="c-name" maxlength="60" autocomplete="off" value="${esc(d.name)}"></label><label class="f">What it sells, and to whom<textarea id="c-about" maxlength="300">${esc(d.about)}</textarea></label><label class="f">Website <small>Optional</small><input id="c-site" maxlength="200" inputmode="url" autocomplete="off" value="${esc(d.site)}"></label><fieldset class="swatches f" style="margin-top:16px"><legend>Colour</legend>${M.COLORS.map((k, i) => `<button type="button" data-k="${k}" style="--k:${k}" aria-label="Colour ${i + 1}" aria-pressed="${k === d.color}"></button>`).join('')}</fieldset>${c ? '<div class="btns" style="margin-top:24px"><button type="button" id="c-agent">Add agent here</button><button type="button" class="danger" id="c-del">Remove company</button></div>' : '<p class="lead" style="margin-bottom:0">It starts with a Head of Marketing and a Head of Sales, both switched off.</p>'}</div><div class="foot"><button type="button" id="c-no">Cancel</button><span class="err" role="alert"></span><button type="button" class="main" id="c-ok">${c ? 'Save changes' : 'Add company'}</button></div>`;
-    const keep = () => { $('.err', C).textContent = ''; if (!c) saveUi(); };
-    for (const k of ['name', 'about', 'site']) $(`#c-${k}`).oninput = e => { d[k] = e.target.value; keep(); };
-    $$('[data-k]', C).forEach(b => { b.onclick = () => { d.color = b.dataset.k; $$('[data-k]', C).forEach(x => x.setAttribute('aria-pressed', x === b)); keep(); }; });
-    $('#c-no').onclick = () => { if (!c) { ui.company = null; saveUi(); } C.close(); };
-    $('#c-ok').onclick = () => {
-      const ok = attempt(() => c ? M.editCompany(S, id, d) : M.addCompany(S, d), $('.err', C)); if (!ok) { $('#c-name').focus(); return; }
-      if (!c) { ui.company = null; saveUi(); toast(`${S.companies.at(-1).name} added with two managers.`); } C.close();
-    };
-    if (c) { $('#c-agent').onclick = () => { C.close(); newAgent(id); };
-      $('#c-del').onclick = () => { const before = S, n = S.agents.filter(a => a.company === id).length; C.close(); commit(M.removeCompany(S, id)); toast(`${c.name} removed${n ? ` with ${count(n)}` : ''}.`, 'Undo', () => commit(before)); }; }
-    show(C);
   }
 
   // ---- one agent
-  const P = $('#d-sheet'); let tab = 'profile', who = null;
-  const when = t => new Date(t).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-  function openAgent(id) { who = id; tab = 'profile'; sheet(); show(P); }
-  function sheet(focus) {
-    const a = S.agents.find(x => x.id === who); if (!a) { P.close(); return; } const set = (p, box) => attempt(() => M.editAgent(S, who, p), box);
-    const tabs = { profile: 'Profile', rules: 'Rules', may: 'Permissions', log: 'Activity' };
-    const body = {
-      profile: () => `<p class="note">Agents can’t do tasks yet. What you set here is what they’ll follow once AI is connected.</p><div class="sw"><label for="s-on"><b>On the team</b><small>Switch off to leave this agent out of future work</small></label><input type="checkbox" id="s-on" ${a.on ? 'checked' : ''}></div><label class="f">Name<input id="s-nm" maxlength="60" autocomplete="off" value="${esc(a.name)}"></label><label class="f">Job title<input id="s-job" maxlength="60" autocomplete="off" value="${esc(a.job)}"></label><label class="f">What it does<textarea id="s-does" maxlength="2000">${esc(a.does)}</textarea></label><label class="f">Company<select id="s-co">${companyOpts(a.company)}</select></label><label class="f">Reports to<select id="s-boss">${bossOpts(a.id, a.company, a.boss)}</select></label><p class="err" role="alert"></p><div class="end"><h3>Face</h3><div class="faces">${FACES.map(f => `<button type="button" data-face="${f.id}" style="--k:${f.bg}" aria-label="${f.name}" aria-pressed="${f.id === a.face}">${face(f.id)}</button>`).join('')}</div></div><div class="end"><h3>Remove ${esc(a.name)}</h3><p>Anyone reporting to this agent moves up one level.</p><button type="button" class="danger" id="s-del">Remove agent</button></div>`,
-      rules: () => `<h3>Rules for ${esc(a.name)}</h3><p class="lead">Things this agent must always follow, such as “Never mention prices” or “Write in French”.</p><form id="r-form"><label class="f" style="margin:0">New rule<input id="r-new" maxlength="500" autocomplete="off"></label><div class="btns"><button class="main">Add rule</button></div></form>${a.rules.length ? `<ul class="rules">${a.rules.map((r, i) => `<li><span>${esc(r)}</span><button type="button" data-rule="${i}" aria-label="Remove rule: ${esc(r)}">Remove</button></li>`).join('')}</ul>` : '<p class="lead" style="margin-top:20px">No rules yet.</p>'}`,
-      may: () => `<div class="sw"><label for="p-web"><b>Search the web</b><small>Look things up and read public pages</small></label><input type="checkbox" id="p-web" ${a.may.web ? 'checked' : ''}></div><div class="sw"><label for="p-draft"><b>Write drafts</b><small>Prepare emails, posts and documents for you to read</small></label><input type="checkbox" id="p-draft" ${a.may.draft ? 'checked' : ''}></div><div class="sw"><label for="p-ask"><b>Ask before sending, buying or posting</b><small>Always on, for every agent</small></label><input type="checkbox" id="p-ask" checked disabled></div>`,
-      log: () => `<p class="lead" style="margin-top:0">Changes to this agent. Finished tasks will show here too.</p><ul class="log">${a.log.map(l => `<li><span>${esc(l.text)}</span><time>${when(l.at)}</time></li>`).join('')}</ul>`,
-    };
-    P.innerHTML = `<div class="top" style="--k:${bg(a.face)}"><div class="pic">${face(a.face)}</div><div class="t"><h2 id="s-name">${esc(a.name)}</h2><span>${esc(a.job)}</span></div><button type="button" class="x" id="s-x">Close</button></div><div class="tabs" role="tablist">${Object.entries(tabs).map(([k, t]) => `<button type="button" role="tab" id="t-${k}" aria-controls="s-body" aria-selected="${k === tab}" tabindex="${k === tab ? 0 : -1}">${t}</button>`).join('')}</div><div class="body" id="s-body" role="tabpanel" aria-labelledby="t-${tab}">${body[tab]()}</div>`;
-    const again = () => { const y = $('#s-body').scrollTop, id = document.activeElement?.id; sheet(); $('#s-body').scrollTop = y; if (id) document.getElementById(id)?.focus({ preventScroll: true }); };
-    const err = $('.err', P), on = (id, ev, fn) => { const el = $(id, P); if (el) el[ev] = () => fn(el); };
-    $('#s-x').onclick = () => P.close();
-    Object.keys(tabs).forEach((k, i, all) => { const b = $(`#t-${k}`); b.onclick = () => { tab = k; sheet(k); }; b.onkeydown = e => { const s = { ArrowRight: 1, ArrowLeft: -1 }[e.key]; if (s) { e.preventDefault(); tab = all[(i + s + all.length) % all.length]; sheet(tab); } }; });
-    on('#s-on', 'onchange', el => set({ on: el.checked }));
-    const title = () => { const n = S.agents.find(x => x.id === who); $('#s-name').textContent = n.name; $('.t span', P).textContent = n.job; $$('.end h3', P).at(-1).textContent = `Remove ${n.name}`; };
-    on('#s-nm', 'onchange', el => { if (set({ name: el.value }, err)) title(); }); on('#s-job', 'onchange', el => { if (set({ job: el.value }, err)) title(); });
-    on('#s-does', 'oninput', el => set({ does: el.value })); on('#s-co', 'onchange', el => { set({ company: el.value }, err); again(); }); on('#s-boss', 'onchange', el => { set({ boss: el.value }, err); });
-    $$('[data-face]', P).forEach(b => { b.onclick = () => { set({ face: b.dataset.face }); again(); $(`[data-face=${b.dataset.face}]`, P).focus({ preventScroll: true }); }; });
-    on('#s-del', 'onclick', () => { const before = S; P.close(); commit(M.removeAgent(S, a.id)); toast(`${before.agents.find(x => x.id === a.id).name} removed.`, 'Undo', () => commit(before)); });
-    on('#p-web', 'onchange', el => set({ may: { web: el.checked } })); on('#p-draft', 'onchange', el => set({ may: { draft: el.checked } }));
-    const form = $('#r-form', P); if (form) form.onsubmit = e => { e.preventDefault(); const v = $('#r-new').value.trim(); if (v) { set({ rules: [...a.rules, v] }); sheet(); } $('#r-new').focus(); };
-    $$('[data-rule]', P).forEach(b => { b.onclick = () => { set({ rules: a.rules.filter((_, i) => i !== +b.dataset.rule) }); sheet(); $('#r-new').focus(); }; });
-    if (focus) $(`#t-${focus}`).focus();
+  const P = $('#sheet'), find = id => Object.values(G).flat().find(a => a.id === id);
+  const state = t => t.when && t.when !== 'now' ? 'Repeats' : t.status === 'SUCCEEDED' ? 'Delivered' : t.status === 'FAILED' ? 'Couldn’t be delivered' : 'Sent';
+  function sent() { const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open).sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job"><div>${esc(t.text)}<small>${state(t)}, ${M.ago(t.at, Date.now())}</small></div></div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; }
+  const look = async p => { const id = open, v = { ...looks[id], ...p }; looks = { ...looks, [id]: v }; draw(); try { await db.doc(`looks/${id}`).set(v); } catch { toast('That change couldn’t be saved.'); } };
+  function show(id) {
+    const a = find(id); if (!a) return; open = id;
+    P.innerHTML = `<div class="top" style="--k:${bg(a.face)}"><div class="pic">${face(a.face)}</div><div><h2 id="s-name">${esc(a.name)}</h2><span>${where(a)}, ${M.ago(a.updated, Date.now())}</span></div><button type="button" class="x">Close</button></div><div class="in"><div class="say ${a.group === 'needs' ? '' : 'calm'}"><b>${a.group === 'needs' ? 'It needs you' : a.group === 'working' ? 'Working now' : 'Last thing it did'}</b>${a.group === 'working' ? 'A new task waits until it finishes what it’s doing.' : esc(a.needs || a.did || line(a))}</div><h3>Give it a task</h3>${a.where === 'laptop' ? '<p class="lead">Your laptop has to be on, with Claude running.</p>' : ''}${form(`task-${id}`)}<section><h3>Tasks you’ve sent</h3><div id="sent"></div></section><section><h3>See everything or stop it</h3><p class="lead">Read the full conversation, approve a step or stop the agent in Claude.</p><div class="btns" style="margin-top:12px"><a class="btn" target="_blank" rel="noopener" href="${link(a.id)}">Open in Claude</a></div></section><section><h3>Name and face</h3><p class="lead">Only changes how it looks here.</p><label>Name<input id="l-name" maxlength="80" autocomplete="off" value="${esc(a.name)}"></label><div class="faces">${FACES.map(f => `<button type="button" data-face="${f.id}" style="--k:${f.bg}" aria-label="${f.name}" aria-pressed="${f.id === a.face}">${face(f.id)}</button>`).join('')}</div><div class="btns"><button type="button" id="l-hide">${a.group === 'hidden' ? 'Show on main screen' : 'Hide from main screen'}</button></div></section></div>`;
+    $('.x', P).onclick = () => P.close(); wire(P, `task-${id}`, a, () => show(id)); sent();
+    $('#l-name').onchange = e => { const v = e.target.value.trim(); look({ name: v === a.title ? '' : v }); $('#s-name').textContent = v || a.title; };
+    $$('[data-face]', P).forEach(b => { b.onclick = () => { look({ face: b.dataset.face }); $$('[data-face]', P).forEach(x => x.setAttribute('aria-pressed', x === b)); $('.top .pic', P).innerHTML = face(b.dataset.face); $('.top', P).style.setProperty('--k', bg(b.dataset.face)); }; });
+    $('#l-hide').onclick = () => { look({ hidden: a.group !== 'hidden' }); P.close(); toast(a.group === 'hidden' ? 'Shown again.' : 'Hidden. Find it at the bottom of the page.'); }; for (const k of ['#l-name', '#l-hide']) $(k).disabled = !db; if (!P.open) P.showModal(); else P.scrollTop = 0;
   }
+  const N = $('#new'); // emptied when closed, so the two forms never share ids on the page
+  P.onclose = () => { open = null; P.innerHTML = ''; }; N.onclose = () => { N.innerHTML = ''; };
+  $('#b-new').onclick = async () => {
+    const put = () => { N.innerHTML = `<div class="in"><div class="btns" style="margin:0 0 18px;justify-content:space-between"><h2 id="n-title">New agent</h2><button type="button" class="x">Close</button></div><p class="lead">It starts as its own Claude session and appears in your list after you refresh.</p>${form('task-new', true)}</div>`; $('.x', N).onclick = () => N.close(); wire(N, 'task-new', null, () => N.close()); };
+    put(); N.showModal(); $('#f-name').focus();
+    if (!envs.length && able('list_environments')) try { const r = await call('list_environments', { limit: 50 }); envs = (r.environments || []).filter(e => e.state === 'active' && e.environment_id).map(e => ({ id: e.environment_id, name: e.kind === 'bridge' ? `On your laptop: ${String(e.name).split(':')[1] || e.name}` : `In the cloud: ${e.name}` })); const sel = $('#f-env'); if (sel && envs.length) { sel.innerHTML = envs.map(e => `<option value="${esc(e.id)}">${esc(e.name)}</option>`).join(''); const c = envs.find(e => e.name.startsWith('In the cloud')); if (c) sel.value = c.id; } } catch { /* the cloud is used */ }
+  };
+  $('#b-fresh').onclick = refresh;
 
-  // ---- manage
-  const G = $('#d-manage');
-  function openManage() {
-    G.innerHTML = `<div class="body"><h2 id="m-title">Manage</h2><label class="f">Team name<input id="m-name" maxlength="60" autocomplete="off" value="${esc(S.name)}"></label><div class="end"><h3>Back up</h3><p>Your team is saved only in this browser. Copy a backup to keep it safe or move it to another device.</p><textarea id="m-out" readonly aria-label="Backup text">${esc(JSON.stringify(S))}</textarea><div class="btns"><button type="button" id="m-copy">Copy backup</button></div></div><div class="end"><h3>Restore</h3><p>This replaces the team you have now.</p><textarea id="m-in" aria-label="Paste your backup"></textarea><p class="err" role="alert"></p><div class="btns"><button type="button" id="m-put">Restore backup</button></div></div><div class="end"><h3>Start over</h3><p>Removes every company and agent.</p><button type="button" class="danger" id="m-clear">Clear the team</button></div></div><div class="foot"><span></span><button type="button" class="main" id="m-x">Done</button></div>`;
-    $('#m-name').onchange = e => { const v = e.target.value.trim(); if (v) { commit({ ...S, name: v }); $('#m-out').value = JSON.stringify(S); } else e.target.value = S.name; };
-    $('#m-copy').onclick = async () => { const t = $('#m-out'); try { await navigator.clipboard.writeText(t.value); toast('Backup copied.'); } catch { t.select(); toast('Select the text and copy it yourself. This browser blocked copying.'); } };
-    $('#m-put').onclick = () => { const before = S; if (attempt(() => M.parse($('#m-in').value), $('.err', G))) { G.close(); toast('Backup restored.', 'Undo', () => commit(before)); } };
-    $('#m-clear').onclick = () => { G.close(); clear(); }; $('#m-x').onclick = () => G.close(); show(G);
-  }
-  const clear = () => { const before = S; commit({ ...M.blank(), name: S.name }); toast('Team cleared.', 'Undo', () => commit(before)); };
-
-  $('#b-agent').onclick = $('#e-agent').onclick = () => newAgent(); $('#b-company').onclick = $('#e-company').onclick = () => openCompany(); $('#b-manage').onclick = openManage; $('#b-fresh').onclick = clear;
-  addEventListener('storage', e => { if (e.key === KEY && e.newValue && !$('dialog[open]')) try { S = M.parse(e.newValue); draw(); } catch {} });
-  draw(); document.fonts?.ready.then(fit);
-  if (blocked) toast('This browser is blocking storage, so your team won’t be kept after you close the page.');
-  else if (damaged) toast('Your saved team couldn’t be read, so this is the example. A copy of the old data was kept.');
+  // ---- connect
+  (async () => {
+    draw(); const late = setTimeout(() => { slow = true; draw(); }, 12000);
+    if (!self.claude?.use) { clearTimeout(late); slow = true; draw(); notice('This app only works when you open it inside Claude, because that’s where your agents are.'); return; }
+    claude.use('db').then(d => {
+      db = d; if (!db) { clearTimeout(late); slow = true; draw(); notice('Your agent list can’t be opened here. Sign in to Claude and open this page again.'); return; }
+      const lost = () => notice('The list stopped updating. Close this page and open it again.');
+      db.doc('live/agents').onSnapshot(s => { if (s.exists) { clearTimeout(late); live = s.data(); if (asked && Date.parse(live.at) >= asked) asked = 0; } else if (!s.metadata?.fromCache) { clearTimeout(late); live = { list: [], at: new Date().toISOString() }; } draw(); }, lost);
+      db.doc('live/setup').onSnapshot(s => { setup = s.data(); jobs = jobs.filter(j => j.id !== setup?.refresh); draw(); }, lost);
+      db.collection('looks').onSnapshot(s => { looks = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); }, lost);
+      db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); sent(); }, lost);
+    });
+    mcp = await claude.use('mcp');
+    if (mcp) { try { can = (await mcp.listTools(CCR)).servers.find(s => s.server === CCR)?.tools.map(t => t.name) || null; } catch { can = null; } if (can && !can.length) can = null; readJobs(); }
+    draw();
+  })();
+  setInterval(() => { if (!document.hidden) draw(); }, 6e4);
 }
