@@ -37,3 +37,4 @@ test('subagents can be added and changed, with no doubles and no more than six',
   assert.throws(() => M.join(a, { name: 'ann', job: 'x' }), /already/); assert.throws(() => M.join(a, { name: 'B', job: '' }), /does/); assert.throws(() => M.join(a, { name: '', job: 'x' }), /name/);
   const six = [1, 2, 3, 4, 5, 6].map(i => ({ name: `n${i}`, job: 'x' })); assert.throws(() => M.join(six, { name: 'n7', job: 'x' }), /up to 6/); assert.deepEqual(M.team([null, 5, { name: 'a' }]), []); assert.deepEqual(M.team('x'), []);
 });
+test('run results read the same with or without the long prefix', () => assert.deepEqual([{ last_run: { status: 'ROUTINE_RUN_STATUS_PENDING' } }, { last_run: { status: 'FAILED' } }, {}, undefined].map(M.run), ['PENDING', 'FAILED', '', '']));

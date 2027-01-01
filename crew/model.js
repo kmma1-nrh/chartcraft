@@ -52,11 +52,13 @@ const M = (() => {
     const m = Math.floor((now - (typeof t === 'number' ? t : Date.parse(t))) / 6e4); if (!(m >= 0)) return 'just now';
     return m < 2 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.floor(m / 60)} h ago` : m < 2880 ? 'yesterday' : `${Math.floor(m / 1440)} days ago`;
   }
+  // Claude reports a run as ROUTINE_RUN_STATUS_PENDING and so on; only the last word matters here.
+  const run = job => str(job?.last_run?.status).replace(/^ROUTINE_RUN_STATUS_/, '');
   function unwrap(r) {
     const tries = [r?.payload, ...(Array.isArray(r?.content) ? r.content.map(c => c?.text) : [])];
     for (let t of tries) { if (typeof t === 'string') try { t = JSON.parse(t); } catch { continue; } if (t && typeof t === 'object') return t; }
     return {};
   }
-  return { group, team, join, order, words, ago, unwrap };
+  return { group, team, join, order, words, ago, run, unwrap };
 })();
 if (typeof module !== 'undefined') module.exports = M;
