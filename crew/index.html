@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>My Claude agents</title>
+<meta name="claude:search" content="A dark, warmly lit control room for one person's Claude agents. It lists every open Claude session with an illustrated character, sorted by which need an answer, which are working and which are free. From it you send an agent a task, start a new agent, and pause or run repeating jobs. Also called an agent dashboard or mission control.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1c1216">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Onest:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>My agents</h1>
+  <p id="fresh" role="status">Loading your agents</p>
+  <nav><button type="button" id="b-fresh">Refresh</button><button type="button" id="b-new" class="main">New agent</button></nav>
+</header>
+<p id="notice" role="alert" hidden></p>
+<div id="link" role="alert" hidden><p></p><button type="button" class="main">Connect to Claude</button></div>
+<p id="ok" hidden>Taking longer than that? <a target="_blank" rel="noopener">Open the chat that updates the list</a></p>
+<div id="out" hidden></div>
+<main id="main"></main>
+<dialog id="sheet" aria-labelledby="s-name"></dialog>
+<dialog id="new" aria-labelledby="n-title"></dialog>
+<div id="toast" role="status" popover="manual"></div>
+<script src="faces.js"></script>
+<script src="model.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
