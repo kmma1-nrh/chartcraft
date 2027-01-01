@@ -38,3 +38,9 @@ test('subagents can be added and changed, with no doubles and no more than ten',
   const ten = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(i => ({ name: `n${i}`, job: 'x' })); assert.throws(() => M.join(ten, { name: 'n11', job: 'x' }), /up to 10/); assert.equal(M.join(ten.slice(0, 9), { name: 'n10', job: 'x' }).length, 10); assert.deepEqual(M.team([null, 5, { name: 'a' }]), []); assert.deepEqual(M.team('x'), []);
 });
 test('run results read the same with or without the long prefix', () => assert.deepEqual([{ last_run: { status: 'ROUTINE_RUN_STATUS_PENDING' } }, { last_run: { status: 'FAILED' } }, {}, undefined].map(M.run), ['PENDING', 'FAILED', '', '']));
+test('a delivery moves through its four steps', () => {
+  const d = t => M.delivery(t, now);
+  assert.deepEqual([d({ status: 'TOSEND' }).done, d({ status: 'ASKED', asked: at(0.01) }).done, d({ status: 'SUCCEEDED' }).done], [1, 2, 3]);
+  assert.match(d({ status: 'ASKED', asked: at(1) }).label, /not delivered/); assert.equal(d({ status: 'FAILED', receipt: { note: 'x' } }).bad, true); assert.match(d({ status: 'PENDING' }).label, /laptop/);
+  assert.deepEqual(d({ status: 'SUCCEEDED', receipt: { note: ' building ' } }), { done: 4, label: 'Picked up by the agent', note: 'building' }); assert.match(d({ status: 'SUCCEEDED', when: 'daily' }).label, /repeat/);
+});

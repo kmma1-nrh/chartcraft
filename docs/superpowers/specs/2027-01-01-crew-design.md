@@ -16,6 +16,12 @@
 - The database can be read and written by the owner only.
 - The code holds no agent names, ids or other personal data.
 
+## Delivery
+Each task shows four steps in the app: saved, sent, delivered, picked up. When the app wakes the control chat, that chat:
+1. Delivers every saved task still marked as not delivered, not only the one just sent, to the agent chosen for it. Only tasks in the page's database count, and only for an agent that is in the owner's session list.
+2. Marks each one delivered once the scheduled run reports success.
+3. A few minutes later, checks the agent and writes a receipt on the task: the time and the agent's own status line.
+
 ## Rules
 - Show only what Claude reports, with the time it was last checked.
 - Text from agents is shown as text and never run.

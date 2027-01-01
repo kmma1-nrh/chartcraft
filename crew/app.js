@@ -29,16 +29,25 @@
   const crew = id => M.team(teams[id]?.helpers), count = n => `${n} subagent${n === 1 ? '' : 's'}`;
   const card = a => `<button type="button" class="agent ${a.group}" data-id="${esc(a.id)}"><span class="pic" style="--k:${bg(a.face)}">${face(a.face)}</span><span class="txt"><b>${esc(a.name)}</b><p>${esc(line(a))}</p><small>${where(a)}, ${M.ago(a.updated, Date.now())}${crew(a.id).length ? `. ${count(crew(a.id).length)}` : ''}</small></span></button>`;
   const jobRow = j => `<div class="job"><div><b>${esc(j.name || 'Repeating job')}</b><small>${esc(M.words(j.cron_expression))}${j.enabled === false ? '. Paused.' : ''}${M.run(j) === 'FAILED' ? '. The last run failed.' : M.run(j) === 'PENDING' ? '. Waiting for its agent to open on your laptop.' : ''}</small></div><div class="acts" data-job="${esc(j.id)}"><button type="button" data-do="run">Run now</button><button type="button" data-do="pause">${j.enabled === false ? 'Resume' : 'Pause'}</button><button type="button" data-do="drop">Delete</button></div></div>`;
+  // One delivery: the task, its four steps, and what the agent said when it picked it up.
+  function progress(t) {
+    const d = M.delivery(t, Date.now());
+    return `<span class="words">${esc(t.text.slice(0, 2000))}</span><span class="steps" aria-hidden="true">${[1, 2, 3, 4].map(n => `<i${n <= d.done ? ' class="on"' : ''}></i>`).join('')}</span><small>${d.label}, ${M.ago(t.at, Date.now())}</small>${d.note ? `<small>Agent says: ${esc(d.note)}</small>` : ''}`;
+  }
+  function deliveries() { // the latest few from the last day
+    const l = tasks.filter(t => t.status !== 'CANCELLED' && Date.now() - Date.parse(t.at) < 864e5).slice(0, 3);
+    return l.length ? `<section class="deliveries"><h2>Deliveries</h2>${l.map(t => `<div class="job${M.delivery(t, Date.now()).bad ? ' bad' : ''}"><div><b>${esc(find(t.agent)?.name || 'Agent')}</b>${progress(t)}</div><div class="acts"><button type="button" data-open="${esc(t.agent)}">Open</button></div></div>`).join('')}</section>` : '';
+  }
   function draw() {
     G = M.group(live?.list, looks, Date.now()); const all = [...G.needs, ...G.working, ...G.free, ...G.old], n = all.length, keep = document.activeElement?.dataset?.id, opened = new Set($$('main details[open]').map(d => d.id));
     const sec = (t, k) => G[k].length ? `<section><h2>${t}<span>${G[k].length}</span></h2><div class="grid">${G[k].map(card).join('')}</div></section>` : '', more = (t, k) => G[k].length ? `<details id="d-${k}" ${opened.has(`d-${k}`) ? 'open' : ''}><summary>${t} (${G[k].length})</summary><div class="grid">${G[k].map(card).join('')}</div></details>` : '';
-    $('#main').innerHTML = (live ? n || G.hidden.length ? '' : '<div class="empty"><h2>No open agents</h2><p>Start one with a name and a first task.</p></div>' : '') + sec('Needs you', 'needs') + sec('Working now', 'working') + sec('Ready for a task', 'free') + (jobs.length ? `<section><h2>Repeating jobs<span>${jobs.length}</span></h2>${jobs.map(jobRow).join('')}</section>` : '') + more('Quiet for over a week', 'old') + more('Hidden', 'hidden');
+    $('#main').innerHTML = (live ? n || G.hidden.length ? '' : '<div class="empty"><h2>No open agents</h2><p>Start one with a name and a first task.</p></div>' : '') + deliveries() + sec('Needs you', 'needs') + sec('Working now', 'working') + sec('Ready for a task', 'free') + (jobs.length ? `<section><h2>Repeating jobs<span>${jobs.length}</span></h2>${jobs.map(jobRow).join('')}</section>` : '') + more('Quiet for over a week', 'old') + more('Hidden', 'hidden');
     const waiting = asked && (!live?.at || Date.parse(live.at) < asked);
     $('#fresh').textContent = !live ? (slow ? 'Your agents can’t be reached right now.' : 'Loading your agents') : waiting ? 'Checking your agents. This takes a minute or two.' : `${G.working.length} working, ${G.needs.length} need${G.needs.length === 1 ? 's' : ''} you. Updated ${M.ago(live.at, Date.now())}.`;
     $('#ok').hidden = !waiting || !/^[\w-]+$/.test(setup?.keeper || ''); if (!$('#ok').hidden) $('#ok a').href = link(setup.keeper);
     $('#b-fresh').disabled = !!waiting || !db;
     $$('[data-id]', $('#main')).forEach(b => { b.onclick = () => show(b.dataset.id); }); if (keep) $(`#main [data-id="${CSS.escape(keep)}"]`)?.focus({ preventScroll: true });
-    $$('[data-job] button').forEach(b => { b.onclick = () => control(b); });
+    $$('[data-open]', $('#main')).forEach(b => { b.onclick = () => show(b.dataset.open); }); $$('[data-job] button').forEach(b => { b.onclick = () => control(b); });
   }
   // Claude doesn't let a page put work into a chat that already exists. So the page saves the task, and the owner's tap sends it as a comment to the control chat, which passes it on.
   let ask = false, com = null, thread = '';
@@ -105,8 +114,7 @@
 
   // ---- one agent
   const P = $('#sheet'), find = id => Object.values(G).flat().find(a => a.id === id);
-  const state = t => t.status === 'TOSEND' ? 'Saved, not sent yet' : t.status === 'ASKED' ? 'On its way' : t.when && t.when !== 'now' ? 'Repeats' : t.status === 'SUCCEEDED' ? 'Delivered' : t.status === 'FAILED' ? 'Couldn’t be delivered' : t.status === 'PENDING' ? 'Waiting. It starts when this agent is open on your laptop' : 'Sent';
-  function sent() { waiting(); const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open && t.status !== 'CANCELLED').sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job"><div>${esc(t.text.slice(0, 2000))}<small>${state(t)}, ${M.ago(t.at, Date.now())}</small></div>${t.status === 'TOSEND' ? `<div class="acts">${com ? `<button type="button" data-again="${esc(t.id)}">Try again</button>` : ''}<button type="button" data-cancel="${esc(t.id)}">Cancel</button></div>` : ''}</div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; $$('[data-cancel]', el).forEach(b => { b.onclick = () => db.doc(`tasks/${b.dataset.cancel}`).update({ status: 'CANCELLED' }).catch(() => toast('That couldn’t be cancelled.')); }); $$('[data-again]', el).forEach(b => { b.onclick = async () => { b.disabled = true; try { await send(tasks.find(t => t.id === b.dataset.again)); } catch { b.disabled = false; toast('It still couldn’t be sent. Use the control chat instead.'); } }; }); }
+  function sent() { waiting(); const el = $('#sent'); if (!el || !open) return; const l = tasks.filter(t => t.agent === open && t.status !== 'CANCELLED').sort((a, b) => a.at < b.at ? 1 : -1).slice(0, 15); el.innerHTML = l.length ? l.map(t => `<div class="job${M.delivery(t, Date.now()).bad ? ' bad' : ''}"><div>${progress(t)}</div>${t.status === 'TOSEND' ? `<div class="acts">${com ? `<button type="button" data-again="${esc(t.id)}">Try again</button>` : ''}<button type="button" data-cancel="${esc(t.id)}">Cancel</button></div>` : ''}</div>`).join('') : '<p class="lead">Nothing sent from here yet.</p>'; $$('[data-cancel]', el).forEach(b => { b.onclick = () => db.doc(`tasks/${b.dataset.cancel}`).update({ status: 'CANCELLED' }).catch(() => toast('That couldn’t be cancelled.')); }); $$('[data-again]', el).forEach(b => { b.onclick = async () => { b.disabled = true; try { await send(tasks.find(t => t.id === b.dataset.again)); } catch { b.disabled = false; toast('It still couldn’t be sent. Use the control chat instead.'); } }; }); }
   // ---- its subagents
   const READY = [['Researcher', 'Finds the facts the task needs and says where each one came from.'], ['Builder', 'Does the main work and keeps to what was asked.'], ['Checker', 'Tests the result, looks for mistakes and reports anything that is wrong.']];
   let edit = -1;
@@ -158,7 +166,7 @@
       db.doc('live/setup').onSnapshot(s => { setup = s.data(); waiting(); jobs = jobs.filter(j => j.id !== setup?.refresh); draw(); }, lost);
       db.collection('looks').onSnapshot(s => { looks = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); }, lost);
       db.collection('teams').onSnapshot(s => { teams = Object.fromEntries(s.docs.map(d => [d.id, d.data()])); draw(); roster(); }, lost);
-      db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); sent(); }, lost);
+      db.collection('tasks').orderBy('at', 'desc').limit(200).onSnapshot(s => { tasks = s.docs.map(d => ({ ...d.data(), id: d.id })); draw(); sent(); }, lost);
     });
     claude.use('comments').then(c => { com = c; sent(); });
     mcp = await claude.use('mcp');

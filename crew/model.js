@@ -54,11 +54,22 @@ const M = (() => {
   }
   // Claude reports a run as ROUTINE_RUN_STATUS_PENDING and so on; only the last word matters here.
   const run = job => str(job?.last_run?.status).replace(/^ROUTINE_RUN_STATUS_/, '');
+  // Where a sent task has got to: saved, sent, delivered, picked up. `done` counts the steps behind it.
+  function delivery(t, now) {
+    const note = str(t.receipt?.note, 300), repeats = t.when && t.when !== 'now';
+    if (t.status === 'TOSEND') return { done: 1, label: 'Saved, not sent yet' };
+    if (t.status === 'ASKED') return { done: 2, label: now - Date.parse(t.asked) > 3e5 ? 'Sent, but not delivered yet' : 'On its way' };
+    if (t.status === 'FAILED') return { done: 2, label: 'Couldn’t be delivered', bad: true };
+    if (t.receipt) return { done: 4, label: 'Picked up by the agent', note };
+    if (repeats) return { done: 3, label: 'Set up to repeat' };
+    if (t.status === 'PENDING') return { done: 2, label: 'Waiting for the agent to open on your laptop' };
+    return t.status === 'SUCCEEDED' ? { done: 3, label: 'Delivered' } : { done: 2, label: 'Sent' };
+  }
   function unwrap(r) {
     const tries = [r?.payload, ...(Array.isArray(r?.content) ? r.content.map(c => c?.text) : [])];
     for (let t of tries) { if (typeof t === 'string') try { t = JSON.parse(t); } catch { continue; } if (t && typeof t === 'object') return t; }
     return {};
   }
-  return { group, team, join, order, words, ago, run, unwrap };
+  return { group, team, join, order, words, ago, run, delivery, unwrap };
 })();
 if (typeof module !== 'undefined') module.exports = M;
